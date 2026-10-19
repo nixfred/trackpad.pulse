@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Ui
 import qs.Commons
+import qs.Commons as Commons
 import "Model.js" as Model
 import "Curve.js" as Curve
 import "Pulse.js" as Pulse
@@ -177,10 +178,10 @@ Panel {
     : "Disconnected · settings remembered"
 
   readonly property color hoverFill: bar
-    ? Style.hoverFillFor(bar.foreground, Color.accent)
+    ? Style.hoverFillFor(bar.foreground, Commons.Color.accent)
     : "transparent"
   readonly property color selectedFill: bar
-    ? Style.selectedFillFor(bar.foreground, Color.accent)
+    ? Style.selectedFillFor(bar.foreground, Commons.Color.accent)
     : "transparent"
 
   function moveCursor(delta) {
@@ -451,14 +452,14 @@ Panel {
   readonly property real level: Pulse.clamp(speedNow / 200, 0, 1)
   readonly property bool animated: root.setting("animated", true) !== false
 
-  readonly property color ink: Color.popups.text
+  readonly property color ink: Commons.Color.popups.text
   readonly property color inkDim: Util.alpha(ink, 0.66)
   readonly property color card: Util.alpha(ink, 0.05)
   readonly property color cardEdge: Util.alpha(ink, 0.15)
   readonly property color rule: Util.alpha(ink, 0.14)
-  readonly property color heat: Color.urgent
-  readonly property color tint: !deviceConnected || !touchpadEnabled || stale ? Color.muted
-    : palmNow ? Color.urgent : fingersNow > 0 ? Color.accent : Qt.darker(Color.accent, 1.15)
+  readonly property color heat: Commons.Color.urgent
+  readonly property color tint: !deviceConnected || !touchpadEnabled || stale ? Commons.Color.muted
+    : palmNow ? Commons.Color.urgent : fingersNow > 0 ? Commons.Color.accent : Qt.darker(Commons.Color.accent, 1.15)
   readonly property string verdict: Pulse.verdict(snap, live, touchpadEnabled, deviceConnected, now)
 
   function setSetting(key, value) {
@@ -888,8 +889,8 @@ Panel {
         width: 34; height: 24
         fingers: root.liveFingers
         tint: root.tint
-        surface: Color.background
-        mutedTint: Color.muted
+        surface: Commons.Color.background
+        mutedTint: Commons.Color.muted
         glint: root.bar ? root.bar.foreground : root.ink
         padEnabled: root.touchpadEnabled && root.deviceConnected
         animate: !root.stale && root.animated
@@ -1124,7 +1125,7 @@ Panel {
       // The popup card can be translucent under some themes; the dashboard
       // paints its own ground, as the other Pulse panels do, so a terminal
       // behind it never shows through a graph.
-      Rectangle { anchors.fill: parent; anchors.margins: -10; radius: 14; color: Color.popups.background; z: -1 }
+      Rectangle { anchors.fill: parent; anchors.margins: -10; radius: 14; color: Commons.Color.popups.background; z: -1 }
 
       Column {
         id: shell
@@ -1153,7 +1154,7 @@ Panel {
             visible: parent.headerChip
             width: visible ? 100 : 0; height: 50
             anchors.verticalCenter: parent.verticalCenter
-            fingers: root.liveFingers; tint: root.tint; surface: Color.background; mutedTint: Color.muted; glint: root.ink
+            fingers: root.liveFingers; tint: root.tint; surface: Commons.Color.background; mutedTint: Commons.Color.muted; glint: root.ink
             padEnabled: root.touchpadEnabled && root.deviceConnected
             animate: root.opened && visible && !root.stale && root.animated
             level: root.level; aspect: root.padAspect
@@ -1202,7 +1203,7 @@ Panel {
           Label {
             visible: root.settingsError !== ""
             anchors.verticalCenter: parent.verticalCenter
-            text: root.settingsError; color: Color.urgent; font.pixelSize: 11
+            text: root.settingsError; color: Commons.Color.urgent; font.pixelSize: 11
             width: Math.min(implicitWidth, 420); elide: Text.ElideRight
           }
         }
@@ -1220,8 +1221,8 @@ Panel {
             visible: root.stale || root.noAccess
             height: visible ? 64 : 0
             radius: 12
-            color: Util.alpha(Color.accent, 0.09)
-            border.color: Util.alpha(Color.accent, 0.38)
+            color: Util.alpha(Commons.Color.accent, 0.09)
+            border.color: Util.alpha(Commons.Color.accent, 0.38)
             Row {
               anchors.fill: parent; anchors.margins: 12; spacing: 14
               Column {
@@ -1238,7 +1239,7 @@ Panel {
               }
               Action {
                 anchors.verticalCenter: parent.verticalCenter
-                accent: Color.accent; selected: true
+                accent: Commons.Color.accent; selected: true
                 text: root.stale ? "Start the recorder" : "Grant touchpad access"
                 enabled: !pulseProc.running
                 onClicked: root.runPulse(root.stale ? "install-service" : "grant-access")
@@ -1293,7 +1294,7 @@ Panel {
             gradient: Gradient { GradientStop { position: 0; color: Qt.alpha(root.tint, 0.13) } GradientStop { position: 1; color: root.card } }
             TrackpadChip {
               x: 14; y: 8; width: 236; height: 160
-              fingers: root.liveFingers; tint: root.tint; surface: Color.background; mutedTint: Color.muted; glint: root.ink
+              fingers: root.liveFingers; tint: root.tint; surface: Commons.Color.background; mutedTint: Commons.Color.muted; glint: root.ink
               padEnabled: root.touchpadEnabled && root.deviceConnected
               animate: root.opened && root.active === "overview" && !root.stale && root.animated
               level: root.level; aspect: root.padAspect
@@ -1325,7 +1326,7 @@ Panel {
               x: 852; y: 10; width: 178; height: 138
               visible: !root.cursorOnly
               heat: root.today.heat || []; cols: Pulse.num(root.snap.heatW) || 32; rows: Pulse.num(root.snap.heatH) || 20
-              aspect: root.padAspect; tint: root.tint; hot: root.heat; ink: root.ink; surface: Color.background
+              aspect: root.padAspect; tint: root.tint; hot: root.heat; ink: root.ink; surface: Commons.Color.background
             }
             Label { x: 852; y: 150; width: 178; horizontalAlignment: Text.AlignHCenter; visible: !root.cursorOnly; font.pixelSize: 9; font.letterSpacing: 1; text: "WHERE YOU TOUCH · TODAY" }
             Column {
@@ -1371,7 +1372,7 @@ Panel {
                     Action { required property var modelData; text: modelData.t; selected: root.range === modelData.s; accent: root.tint; implicitWidth: 68; implicitHeight: 28; onClicked: root.range = modelData.s }
                   }
                 }
-                TouchHistoryGraph { width: parent.width; height: 146; historyData: root.chart; tint: root.tint; heat: root.heat; ink: root.ink; surface: Color.popups.background }
+                TouchHistoryGraph { width: parent.width; height: 146; historyData: root.chart; tint: root.tint; heat: root.heat; ink: root.ink; surface: Commons.Color.popups.background }
                 Row {
                   spacing: 14
                   Label { text: "▮ touches"; color: root.tint; font.pixelSize: 10 }
@@ -1395,7 +1396,7 @@ Panel {
                   hist: root.todayHist; binWidth: root.binWidth; mmPerUnitMs: root.mmPerUnitMs; cursorUnits: root.cursorOnly
                   curveStart: !root.cursorOnly && (root.pointerFeel.profile === "custom" || root.pointerFeel.profile === "mac") ? root.pointerFeel.curve.start : -1
                   curveEnd: !root.cursorOnly && (root.pointerFeel.profile === "custom" || root.pointerFeel.profile === "mac") ? root.pointerFeel.curve.end : -1
-                  tint: root.tint; heat: root.heat; ink: root.ink; surface: Color.popups.background
+                  tint: root.tint; heat: root.heat; ink: root.ink; surface: Commons.Color.popups.background
                 }
                 Label {
                   width: parent.width; font.pixelSize: 10; wrapMode: Text.WordWrap
@@ -1618,8 +1619,8 @@ Panel {
                       text: scaleSpinner.textFromValue(scaleSpinner.value, scaleSpinner.locale)
                       font: scaleSpinner.font
                       color: root.bar ? root.bar.foreground : root.ink
-                      selectionColor: Color.accent
-                      selectedTextColor: Color.background
+                      selectionColor: Commons.Color.accent
+                      selectedTextColor: Commons.Color.background
                       verticalAlignment: TextInput.AlignVCenter
                       selectByMouse: true; clip: true
                       validator: scaleSpinner.validator
@@ -1629,7 +1630,7 @@ Panel {
                     background: Rectangle {
                       color: Qt.alpha(root.bar ? root.bar.foreground : root.ink, 0.04)
                       border.width: 1
-                      border.color: scaleSpinner.activeFocus ? Color.accent : Qt.alpha(root.bar ? root.bar.foreground : root.ink, 0.2)
+                      border.color: scaleSpinner.activeFocus ? Commons.Color.accent : Qt.alpha(root.bar ? root.bar.foreground : root.ink, 0.2)
                     }
                     up.indicator: Text { x: scaleSpinner.width - width; y: 0; width: Style.space(22); height: scaleSpinner.height / 2; text: "▴"; color: root.bar ? root.bar.foreground : root.ink; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; opacity: scaleSpinner.up.pressed ? 1 : 0.65 }
                     down.indicator: Text { x: scaleSpinner.width - width; y: scaleSpinner.height / 2; width: Style.space(22); height: scaleSpinner.height / 2; text: "▾"; color: root.bar ? root.bar.foreground : root.ink; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; opacity: scaleSpinner.down.pressed ? 1 : 0.65 }
@@ -1686,7 +1687,7 @@ Panel {
               id: curveEditor
               width: parent.width
               foreground: root.bar ? root.bar.foreground : root.ink
-              accent: Color.accent
+              accent: Commons.Color.accent
               fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
               uiScale: Style.space(100) / 100
               saved: root.pointerFeel
@@ -1721,7 +1722,7 @@ Panel {
                   hist: root.cursorOnly ? [] : root.feelHist; binWidth: root.binWidth; mmPerUnitMs: root.mmPerUnitMs
                   curveStart: curveEditor.custom ? curveEditor.draft.curve.start : -1
                   curveEnd: curveEditor.custom ? curveEditor.draft.curve.end : -1
-                  tint: root.tint; heat: root.heat; ink: root.ink; surface: Color.popups.background
+                  tint: root.tint; heat: root.heat; ink: root.ink; surface: Commons.Color.popups.background
                 }
                 Label { width: parent.width; font.pixelSize: 10; wrapMode: Text.WordWrap; text: "Bars: seconds of finger movement per 5 mm/s. Solid line: median. Dotted: 90th percentile. Shaded: the draft curve's acceleration band. Dashed: the right edge of the graph on the left." }
               }
@@ -1865,8 +1866,8 @@ Panel {
           height: visible ? implicitHeight : 0
           Rectangle {
             width: parent.width; height: 58; radius: 12
-            color: Util.alpha(root.gesturesApplied ? root.tint : Color.accent, 0.09)
-            border.color: Util.alpha(root.gesturesApplied ? root.tint : Color.accent, 0.38)
+            color: Util.alpha(root.gesturesApplied ? root.tint : Commons.Color.accent, 0.09)
+            border.color: Util.alpha(root.gesturesApplied ? root.tint : Commons.Color.accent, 0.38)
             Row {
               anchors.fill: parent; anchors.margins: 12; spacing: 14
               Column {
@@ -2111,7 +2112,7 @@ Panel {
                 Row {
                   width: parent.width
                   Heading { text: "EVERY FINGER"; font.pixelSize: 12; width: parent.width / 2 }
-                  Label { text: root.fingersNow > 0 ? root.fingersNow + " on the pad" : root.stale ? "recorder offline" : root.cursorOnly ? "no pad access" : "nothing touching"; width: parent.width / 2; horizontalAlignment: Text.AlignRight; color: Color.accent }
+                  Label { text: root.fingersNow > 0 ? root.fingersNow + " on the pad" : root.stale ? "recorder offline" : root.cursorOnly ? "no pad access" : "nothing touching"; width: parent.width / 2; horizontalAlignment: Text.AlignRight; color: Commons.Color.accent }
                 }
                 Row {
                   width: parent.width
@@ -2184,7 +2185,7 @@ Panel {
             width: parent.width; spacing: 10
             Rectangle {
               width: parent.width * 0.5 - 5; height: 196; radius: 12
-              color: Util.alpha(Color.accent, 0.09); border.color: Util.alpha(Color.accent, 0.38)
+              color: Util.alpha(Commons.Color.accent, 0.09); border.color: Util.alpha(Commons.Color.accent, 0.38)
               Column {
                 anchors.fill: parent; anchors.margins: 14; spacing: 8
                 Heading { text: "ACCESS"; font.pixelSize: 12 }
@@ -2202,8 +2203,8 @@ Panel {
                 }
                 Row {
                   spacing: 8
-                  Action { text: root.stale ? "Start the recorder" : "Restart the recorder"; accent: Color.accent; enabled: !pulseProc.running; onClicked: root.runPulse("install-service") }
-                  Action { visible: !root.stale; text: root.snap.udevRule ? "Remove the udev rule" : "Grant touchpad access"; accent: Color.accent; selected: !root.snap.udevRule && root.noAccess; enabled: !pulseProc.running; onClicked: root.runPulse(root.snap.udevRule ? "revoke-access" : "grant-access") }
+                  Action { text: root.stale ? "Start the recorder" : "Restart the recorder"; accent: Commons.Color.accent; enabled: !pulseProc.running; onClicked: root.runPulse("install-service") }
+                  Action { visible: !root.stale; text: root.snap.udevRule ? "Remove the udev rule" : "Grant touchpad access"; accent: Commons.Color.accent; selected: !root.snap.udevRule && root.noAccess; enabled: !pulseProc.running; onClicked: root.runPulse(root.snap.udevRule ? "revoke-access" : "grant-access") }
                   Action { visible: !root.stale; text: "Stop the recorder"; enabled: !pulseProc.running; onClicked: root.runPulse("uninstall-service") }
                 }
               }
@@ -2262,7 +2263,7 @@ Panel {
                 }
                 Row {
                   width: parent.width; spacing: 12
-                  HeatMap { width: parent.width * 0.42; height: 112; emptyText: "No stray touches yet"; heat: root.today.strayHeat || []; cols: Pulse.num(root.snap.heatW) || 32; rows: Pulse.num(root.snap.heatH) || 20; aspect: root.padAspect; tint: root.tint; hot: root.heat; ink: root.ink; surface: Color.background }
+                  HeatMap { width: parent.width * 0.42; height: 112; emptyText: "No stray touches yet"; heat: root.today.strayHeat || []; cols: Pulse.num(root.snap.heatW) || 32; rows: Pulse.num(root.snap.heatH) || 20; aspect: root.padAspect; tint: root.tint; hot: root.heat; ink: root.ink; surface: Commons.Color.background }
                   Column {
                     width: parent.width * 0.58 - 12; spacing: 5
                     Label { width: parent.width; font.pixelSize: 11; color: root.ink; text: root.stale || root.cursorOnly ? "Needs the recorder on the pad's own node." : Pulse.int(root.strayGuard.today) + " today · " + Pulse.int(root.strayGuard.week) + " this week" }
@@ -2332,7 +2333,7 @@ Panel {
           Rectangle {
             width: parent.width; height: 132; radius: 16; border.color: Qt.alpha(root.tint, 0.45)
             gradient: Gradient { GradientStop { position: 0; color: Qt.alpha(root.tint, 0.13) } GradientStop { position: 1; color: root.card } }
-            TrackpadChip { x: 14; y: 6; width: 180; height: 120; fingers: root.liveFingers; tint: root.tint; surface: Color.background; glint: root.ink; padEnabled: true; animate: root.opened && root.active === "about" && root.animated; level: root.level; aspect: root.padAspect }
+            TrackpadChip { x: 14; y: 6; width: 180; height: 120; fingers: root.liveFingers; tint: root.tint; surface: Commons.Color.background; glint: root.ink; padEnabled: true; animate: root.opened && root.active === "about" && root.animated; level: root.level; aspect: root.padAspect }
             Column {
               x: 210; y: 22; spacing: 6
               Heading { text: "TRACKPAD PULSE"; font.pixelSize: 22; font.letterSpacing: 3 }
@@ -2352,8 +2353,8 @@ Panel {
             width: parent.width; spacing: 12
             Rectangle {
               width: siteText.implicitWidth + 40; height: 44; radius: 10
-              color: siteArea.containsMouse ? Qt.alpha(Color.accent, 0.26) : Qt.alpha(Color.accent, 0.14)
-              border.color: Qt.alpha(Color.accent, siteArea.containsMouse ? 0.9 : 0.55); border.width: 2
+              color: siteArea.containsMouse ? Qt.alpha(Commons.Color.accent, 0.26) : Qt.alpha(Commons.Color.accent, 0.14)
+              border.color: Qt.alpha(Commons.Color.accent, siteArea.containsMouse ? 0.9 : 0.55); border.width: 2
               Behavior on color { ColorAnimation { duration: 120 } }
               Text { id: siteText; anchors.centerIn: parent; text: "nixfred.com"; color: root.ink; font.pixelSize: 19; font.bold: true; textFormat: Text.PlainText }
               MouseArea { id: siteArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openLink("site") }
@@ -2365,7 +2366,7 @@ Panel {
           Row {
             width: parent.width; spacing: 10
             Stat { width: (parent.width - 30) / 4; height: 91; label: "VERSION"; value: root.releaseVersion !== "" ? "v" + root.releaseVersion : "—"; hint: "manifest.json, the single source" }
-            Stat { width: (parent.width - 30) / 4; height: 91; label: "RECORDER"; value: root.stale ? "offline" : Pulse.accessLabel(root.snap); hint: "trackpad-pulse.service, user scope"; valueColor: root.stale ? Color.urgent : root.ink }
+            Stat { width: (parent.width - 30) / 4; height: 91; label: "RECORDER"; value: root.stale ? "offline" : Pulse.accessLabel(root.snap); hint: "trackpad-pulse.service, user scope"; valueColor: root.stale ? Commons.Color.urgent : root.ink }
             Stat { width: (parent.width - 30) / 4; height: 91; label: "RETENTION"; value: "7 days · forever"; hint: "minutes for a week, daily totals kept forever" }
             Stat { width: (parent.width - 30) / 4; height: 91; label: "LEAVES THE BOX"; value: "nothing"; hint: "no network calls, no telemetry upstream" }
           }
@@ -2396,8 +2397,8 @@ Panel {
           height: visible ? implicitHeight : 0
           Rectangle {
             width: parent.width; height: 64; radius: 12
-            color: Qt.alpha(root.touchpadEnabled ? Color.accent : Color.urgent, 0.10)
-            border.color: Qt.alpha(root.touchpadEnabled ? Color.accent : Color.urgent, 0.45)
+            color: Qt.alpha(root.touchpadEnabled ? Commons.Color.accent : Commons.Color.urgent, 0.10)
+            border.color: Qt.alpha(root.touchpadEnabled ? Commons.Color.accent : Commons.Color.urgent, 0.45)
             Row {
               anchors.fill: parent; anchors.margins: 12; spacing: 14
               Column {
@@ -2423,7 +2424,7 @@ Panel {
         Rectangle { width: parent.width; height: 1; color: root.rule }
         Label {
           width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 10
-          color: root.actionStatus !== "" ? root.ink : root.stale ? Color.urgent : root.inkDim
+          color: root.actionStatus !== "" ? root.ink : root.stale ? Commons.Color.urgent : root.inkDim
           text: root.actionStatus || (root.stale ? "Recorder offline · settings still work · start it from Overview or the Touch lab · Esc closes"
             : "LIVE · updated " + Qt.formatTime(new Date(Pulse.num(root.snap.ts) * 1000), "h:mm:ss AP") + "  ·  History stays on this machine  ·  ←→ switches pages  ·  Esc closes")
         }

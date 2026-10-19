@@ -118,7 +118,7 @@ Item {
                 var aura = c.createRadialGradient(w / 2, h / 2, bw * 0.15, w / 2, h / 2, bw * 0.75)
                 aura.addColorStop(0, Qt.alpha(tint, 0.22 + 0.3 * root.level))
                 aura.addColorStop(0.7, Qt.alpha(tint, 0.06 + 0.05 * Math.sin(root.phase * Math.PI * 2)))
-                aura.addColorStop(1, 'transparent')
+                aura.addColorStop(1, Qt.rgba(0,0,0,0))
                 c.fillStyle = aura; c.fillRect(0, 0, w, h)
             }
             // Body.
@@ -153,7 +153,7 @@ Item {
             if (root.animate && root.padEnabled) {
                 var sweep = x + ((root.phase * (1 + root.level * 3)) % 1) * bw
                 var beam = c.createLinearGradient(sweep - 10, 0, sweep + 10, 0)
-                beam.addColorStop(0, 'transparent'); beam.addColorStop(0.5, Qt.alpha(root.glint, root.compact ? 0.22 : 0.16)); beam.addColorStop(1, 'transparent')
+                beam.addColorStop(0, Qt.rgba(0,0,0,0)); beam.addColorStop(0.5, Qt.alpha(root.glint, root.compact ? 0.22 : 0.16)); beam.addColorStop(1, Qt.rgba(0,0,0,0))
                 c.fillStyle = beam; c.fillRect(sweep - 10, y, 20, bh)
             }
             // Trails.
@@ -181,7 +181,7 @@ Item {
                 var colour = f.palm ? root.palmTint : tint
                 var size = (root.compact ? 2.6 : 7) * (f.p !== null && f.p !== undefined ? 0.7 + f.p * 0.9 : 1) * (f.palm ? 1.8 : 1)
                 var glow = c.createRadialGradient(fx, fy, size * 0.3, fx, fy, size * (root.compact ? 2.4 : 3.2))
-                glow.addColorStop(0, Qt.alpha(colour, 0.85)); glow.addColorStop(1, 'transparent')
+                glow.addColorStop(0, Qt.alpha(colour, 0.85)); glow.addColorStop(1, Qt.rgba(0,0,0,0))
                 c.fillStyle = glow; c.beginPath(); c.arc(fx, fy, size * 3.2, 0, Math.PI * 2); c.fill()
                 c.fillStyle = root.glint; c.beginPath(); c.arc(fx, fy, size * 0.55, 0, Math.PI * 2); c.fill()
             }
