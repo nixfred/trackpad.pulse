@@ -8,6 +8,62 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import install
+
+
+class PublicationTests(unittest.TestCase):
+    """Exercise the actual installer with all service and shell calls stubbed."""
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, 'home', return_value=self.home))
+        self.run_mock = self.enterContext(patch.object(install.subprocess, 'run'))
+        self.run_mock.return_value = subprocess.CompletedProcess([], 0, '')
+        self.dest = self.home / '.config/omarchy/plugins' / install.PLUGIN_ID
+        self.config = self.home / '.config/omarchy/shell.json'
+        self.unit = self.home / '.config/systemd/user' / install.UNITS[0]
+
+    def test_failed_swap_restores_previous_directory(self):
+        self.dest.mkdir(parents=True)
+        (self.dest / 'old').write_text('original')
+        rename = Path.rename
+
+        def fail_publication(path, target):
+            if target == self.dest and (path / 'Panel.qml').exists():
+                raise OSError('swap failed')
+            return rename(path, target)
+
+        with patch.object(Path, 'rename', fail_publication), self.assertRaisesRegex(OSError, 'swap failed'):
+            install.main()
+        self.assertTrue((self.dest / 'old').is_file())
+
+    def test_first_install_without_shell_config_can_use_fallback(self):
+        install.main()
+        self.assertTrue((self.dest / 'Panel.qml').is_file())
+        self.assertEqual(json.loads(self.config.read_text())['bar']['layout']['right'], [{'id': install.PLUGIN_ID}])
+
+    def test_upgrade_keeps_existing_position_and_inline_settings(self):
+        self.dest.mkdir(parents=True)
+        original = json.dumps({'bar': {'layout': {'left': ['clock', {'id': install.PLUGIN_ID, 'animated': False}]}}})
+        self.config.write_text(original)
+        with patch.object(install, 'place_through_shell') as place:
+            install.main()
+        place.assert_not_called()
+        self.assertEqual(self.config.read_text(), original)
+
+    def test_failed_first_install_unpublishes_new_files(self):
+        def fail_rescan(command, **kwargs):
+            if 'rescanPlugins' in command:
+                raise OSError('shell unavailable')
+            return subprocess.CompletedProcess(command, 1 if 'is-active' in command or 'is-enabled' in command else 0, '')
+
+        self.run_mock.side_effect = fail_rescan
+        with self.assertRaisesRegex(OSError, 'shell unavailable'):
+            install.main()
+        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.unit.exists())
+        self.assertFalse(self.config.exists())
 
 
 class InstallationTests(unittest.TestCase):

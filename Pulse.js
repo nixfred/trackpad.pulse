@@ -4,11 +4,19 @@
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, Number(v) || 0)) }
 
-function num(v) { return Number(v) || 0 }
+function num(v) { var n = Number(v); return isFinite(n) ? n : 0 }
+
+function clicks(counts) { return num(counts.clicks) + num(counts.rightClicks) }
+
+function freshFrame(frame, now) {
+    return !!frame && num(frame.ts) > 0 && Math.abs(now - num(frame.ts)) < 4
+}
 
 function int(v) {
     var n = Math.round(num(v))
-    return n.toLocaleString ? n.toLocaleString() : String(n)
+    const formatted = n.toLocaleString ? n.toLocaleString() : String(n)
+    // Qt's C locale omits grouping, making large totals hard to scan.
+    return formatted === String(n) ? formatted.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : formatted
 }
 
 function distance(mm) {
@@ -30,9 +38,10 @@ function pxSpeed(pxPerS) {
 
 function duration(seconds) {
     var s = Math.max(0, num(seconds))
-    if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + ' s'
-    if (s < 3600) return Math.round(s / 60) + ' min'
-    var h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60)
+    if (s < 59.5) return s.toFixed(s < 10 ? 1 : 0) + ' s'
+    var minutes = Math.round(s / 60)
+    if (minutes < 60) return minutes + ' min'
+    var h = Math.floor(minutes / 60), m = minutes % 60
     return h + ' h ' + (m < 10 ? '0' : '') + m + ' min'
 }
 
@@ -134,9 +143,11 @@ function verdict(snap, live, enabled, connected, now) {
     if (!connected) return 'NO TRACKPAD'
     if (!enabled) return 'TRACKPAD OFF'
     if (!snap || !snap.warm) return 'RECORDER OFFLINE'
-    if (now - num(snap.ts) > 20) return 'RECORDER STALE'
+    if (now - num(snap.ts) > 20 || num(snap.ts) > now + 5) return 'RECORDER STALE'
     if (snap.access === 'cursor') return 'CURSOR ONLY · NO PAD ACCESS'
-    if (snap.access === 'none' || snap.access === 'nopad') return 'NO PAD ACCESS'
+    if (snap.access === 'nopad') return 'NO TRACKPAD'
+    if (snap.access === 'none') return 'NO PAD ACCESS'
+    if (live && live.ts && !freshFrame(live, now)) live = null
     var fingers = 0, speed = 0, palm = false
     for (var i = 0; live && live.pads && i < live.pads.length; i++) {
         var f = live.pads[i].fingers || []
@@ -183,7 +194,7 @@ function padHist(snap, device, fallback) {
 }
 
 if (typeof module !== 'undefined') module.exports = {
-    presetScale: presetScale, padHist: padHist,
+    presetScale: presetScale, padHist: padHist, clicks: clicks, freshFrame: freshFrame,
     clamp: clamp, num: num, int: int, distance: distance, speed: speed, pxSpeed: pxSpeed, duration: duration, ago: ago, pct: pct, hz: hz,
     total: total, percentile: percentile, shareBelow: shareBelow, curveToMm: curveToMm, mmToCurve: mmToCurve,
     MODES: MODES, modeName: modeName, modeTag: modeTag, readout: readout, verdict: verdict, accessLabel: accessLabel

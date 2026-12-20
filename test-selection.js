@@ -18,11 +18,17 @@ function context() {
     selectedDevice: 'apple', pendingActions: [], settingsError: '',
     editGeneration: 0, stateGeneration: 0, refreshPending: false,
     actionProc: { running: false }, stateProc: { running: false }, backend: 'trackpads.py',
+    pulseProc: { running: false }, collector: 'trackpad_pulse.py',
+    proposal: null, optimizationEntry: null, optimizationWrites: 0, writeInFlight: false,
+    writeError: '', readError: '', settingsBusy: false, pulseBusy: false,
+    snapshotFile: { reload() {} }, gestureDraft: null, chooseMode: false,
+    Pulse: require('./Pulse.js'), settings: {}, autoLocal: null, strayLocal: null, autoOffLocal: null,
     Model: require('./Model.js'),
     Curve: require('./Curve.js'), previousFeels: {}, curveEditor: {},
     scrollDebounce: { running: false, stop() { this.running = false; } },
     pointerDebounce: { running: false, stop() { this.running = false; } }
   };
+  ctx.root = ctx;
   vm.createContext(ctx);
   const functions = qml.match(/^  function \w+\([^\n]*\) \{[^\n]*\}$|^  function \w+\([^\n]*\) \{\n[\s\S]*?^  \}/gm);
   for (const source of functions) vm.runInContext(source, ctx);
@@ -145,7 +151,89 @@ function context() {
   ctx.setScrollFactor(0.056);
   assert.equal(ctx.scrollFactor, 0.06);
 }
-console.log('Passed: device selection, fine scroll steps, stale-read rejection, debounce ordering, timeout recovery, IPC configuration, and Pulse readouts.');
+{
+  const ctx = context();
+  ctx.gestureDefaults = { '3-left': 'slide', '3-right': 'slide' };
+  ctx.catalogue = [{id: 'slide', pair: true}, {id: 'zoom'}];
+  ctx.setGesture('3-left', 'zoom');
+  assert.equal(ctx.gestureValue('3-right'), 'none');
+  assert.equal(ctx.gestureValue('3-left'), 'zoom');
+  assert.equal(ctx.pulseProc.running, false, 'editing suggestions never activates all twelve gestures');
+  ctx.gestures = ctx.gestureDefaults;
+  ctx.setGesture('3-left', 'zoom');
+  assert.equal(ctx.pulseProc.command.at(-2), 'gestures-apply', 'active maps apply changes immediately');
+}
+
+{
+  const ctx = context();
+  ctx.autoOffLocal = true;
+  ctx.finishPulse('status', 'auto-off-on', null);
+  assert.equal(ctx.autoOffLocal, null);
+  assert.match(ctx.actionStatus, /did not answer/);
+  ctx.pulseBusy = true;
+  ctx.pulseProc.running = true;
+  ctx.pulseProc.mode = 'catalogue';
+  ctx.opened = true;
+  ctx.active = 'report';
+  ctx.loadPageData();
+  assert.equal(ctx.pageLoadPending, true, 'a page change waits for the current helper');
+  ctx.pulseBusy = ctx.pulseProc.running = false;
+  ctx.loadPageData();
+  assert.equal(ctx.pulseProc.command.at(-1), 'report');
+  assert.equal(ctx.pageLoadPending, false);
+}
+
+function tuningContext() {
+  const ctx = context();
+  ctx.proposal = { device: 'apple', changes: [{ key: 'start' }], evidence: {},
+    proposal: { profile: 'custom', curve: ctx.Curve.defaults() } };
+  ctx.hintSeen = () => { ctx.seen = true; };
+  return ctx;
+}
+
+{
+  const ctx = tuningContext();
+  ctx.selectDevice('dell');
+  assert.equal(ctx.proposal, null, 'a proposal goes away when switching pads');
+  ctx.proposal = tuningContext().proposal;
+  ctx.applyProposal();
+  assert.equal(ctx.actionProc.running, false, 'late Apple proposal must not write to Dell');
+}
+
+for (const [result, reply] of [[0, ''], [1, 'refused'], [124, ''], [0, 'invalid reply']]) {
+  const ctx = tuningContext();
+  ctx.applyProposal();
+  assert.equal(ctx.actionProc.running, true);
+  assert.equal(ctx.pulseProc.running, false, 'logging must wait for settings to commit');
+  ctx.actionProc.running = false;
+  ctx.writeError = reply;
+  ctx.finishAction(result);
+  if (result || reply) {
+    assert.equal(ctx.pulseProc.running, false, 'never log failed writes');
+    assert.ok(ctx.settingsError);
+    assert.ok(!ctx.seen);
+  } else {
+    assert.equal(ctx.pulseProc.command.at(-2), 'optimize-applied');
+    assert.equal(JSON.parse(ctx.pulseProc.command.at(-1)).device, 'apple');
+  }
+}
+
+{
+  const ctx = context();
+  ctx.updateState('null');
+  assert.ok(ctx.settingsError);
+  assert.equal(ctx.devices.length, 2, 'bad state never removes usable settings');
+  ctx.updateState(JSON.stringify({ devices: ctx.devices }));
+  assert.equal(ctx.settingsError, '');
+  ctx.touchpadEnabled = false;
+  ctx.focusSection = 'natural';
+  ctx.activateCursor();
+  assert.equal(ctx.actionProc.running, false, 'keyboard respects disabled toggle');
+  ctx.pulseProc.running = true;
+  ctx.pulseBusy = true;
+  ctx.setAutoOptimize(true);
+  assert.equal(ctx.autoLocal, null, 'busy helper cannot falsely enable auto');
+}
 
 {
   const ctx = context();
@@ -227,6 +315,15 @@ console.log('Passed: device selection, fine scroll steps, stale-read rejection, 
   assert.equal(Pulse.distance(12345), '12.3 m');
   assert.equal(Pulse.speed(84.4), '84 mm/s');
   assert.equal(Pulse.duration(4000), '1 h 07 min');
+  assert.equal(Pulse.duration(7199), '2 h 00 min');
+  assert.equal(Pulse.duration(3599), '1 h 00 min');
+  assert.equal(Pulse.duration(59.9), '1 min');
+  assert.equal(Pulse.num(Infinity), 0);
+  assert.equal(Pulse.clicks({clicks: 4, rightClicks: 3}), 7);
+  assert.equal(Pulse.int(14325), '14,325');
+  assert.equal(Pulse.freshFrame({ts: 150, pads: [{}]}, 100), false);
+  assert.equal(Pulse.freshFrame({ts: 90, pads: [{}]}, 100), false);
+  assert.equal(Pulse.freshFrame({ts: 99, pads: [{}]}, 100), true);
   const hist = new Array(31).fill(0); hist[3] = 2; hist[10] = 1; hist[20] = 1;
   assert.equal(Pulse.percentile(hist, 5, 0.5), 20, 'median lands at the top of the bin that crosses half');
   assert.equal(Pulse.percentile(hist, 5, 0.9), 105);
@@ -252,3 +349,5 @@ console.log('Passed: device selection, fine scroll steps, stale-read rejection, 
   assert.deepEqual(CurveJs.presetFor(1, 0.5), { precision: 0.09375, start: 0.8, end: 2.8, fast: 0.5 });
   assert.deepEqual(CurveJs.presetFor(1, 1.5), { precision: 0.28125, start: 0.8, end: 2.8, fast: 1 }, 'Fast stops at the ceiling');
 }
+
+console.log('Panel selection, settings queue, gestures, tuning, telemetry and curve checks passed.');

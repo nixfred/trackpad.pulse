@@ -109,7 +109,7 @@ Rectangle {
       var field = findChild(editor, "curveNumber" + index)
       mouseClick(field)
       keyClick(Qt.Key_A, Qt.ControlModifier)
-      for (var i = 0; i < text.length; i++) keyClick(text.charAt(i))
+      for (let i = 0; i < text.length; i++) keyClick(text.charAt(i))
 
     }
     function test_spinners_type_arrow_and_apply() {

@@ -17,12 +17,18 @@ Item {
     property string emptyText: 'Touch the pad and it lights up here'
     readonly property real peak: {
         var m = 0
-        for (var i = 0; i < (heat || []).length; i++) m = Math.max(m, Number(heat[i]) || 0)
+        for (let i = 0; i < (heat || []).length; i++) m = Math.max(m, Number(heat[i]) || 0)
         return m
     }
     function repaint() { if (root.visible) canvas.requestPaint() }
     onHeatChanged: repaint()
     onTintChanged: repaint()
+    onHotChanged: repaint()
+    onInkChanged: repaint()
+    onSurfaceChanged: repaint()
+    onAspectChanged: repaint()
+    onColsChanged: repaint()
+    onRowsChanged: repaint()
     onVisibleChanged: repaint()
     Canvas {
         id: canvas
@@ -44,11 +50,11 @@ Item {
             c.save(); c.clip()
             var cw = bw / root.cols, ch = bh / root.rows, list = root.heat || []
             if (root.peak > 0) {
-                for (var i = 0; i < list.length && i < root.cols * root.rows; i++) {
-                    var v = (Number(list[i]) || 0) / root.peak
+                for (let i = 0; i < list.length && i < root.cols * root.rows; i++) {
+                    let v = (Number(list[i]) || 0) / root.peak
                     if (v <= 0) continue
-                    var a = Math.sqrt(v)
-                    var col = i % root.cols, row = Math.floor(i / root.cols)
+                    let a = Math.sqrt(v)
+                    let col = i % root.cols, row = Math.floor(i / root.cols)
                     c.fillStyle = Qt.alpha(v > 0.6 ? root.hot : root.tint, 0.12 + 0.85 * a)
                     c.fillRect(x + col * cw, y + row * ch, cw + 0.5, ch + 0.5)
                 }

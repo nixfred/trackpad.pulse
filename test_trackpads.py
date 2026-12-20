@@ -262,6 +262,7 @@ class TrackpadTests(unittest.TestCase):
             m.read_state_file(m.STATE)
         m.STATE.unlink()
         m.STATE.write_bytes(b'x' * (m.MAX_STATE_BYTES + 1))
+        m.STATE.chmod(0o600)  # Test size independently of a group-writable umask.
         with self.assertRaisesRegex(ValueError, '1 MiB'):
             m.read_state_file(m.STATE)
 

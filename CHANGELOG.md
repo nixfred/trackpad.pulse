@@ -1,6 +1,14 @@
 # Changelog
 
-Versions follow semver and live in `manifest.json`, which the panel header, the About page and `status` all read. Every release is tagged `vX.Y.Z`.
+Versions follow semver and live in `manifest.json`, which the panel, recorder and `status` read. Every release is tagged `vX.Y.Z`.
+
+## 1.10.0 (2026-12-20)
+
+- Overview puts live contacts, speed, today’s totals and the contact map beside a one-click **Tune pointer** button. All seven pages share navigation, recorder status and shortcuts. The right-click menu keeps power, animation and six shortcuts in view.
+- Improved chart labels, hover feedback, theme changes and empty states. Stale frames expire, both mouse buttons count toward clicks, and cursor pixels stay separate from physical finger travel.
+- Fixed midnight and daylight-saving boundaries, partial daily snapshots, the current minute in hourly totals and empty report peaks. Auto-off recognizes a completed wake tap and respects manually disabled pads.
+- Bound tuning proposals to the chosen device and settings. Only successful writes enter tuning history. Undo checks for intervening edits. Gesture suggestions stay in preview until applied, and a rejected reload restores the previous file.
+- Fixed publication rollback and first-time placement without a shell config. Upgrades preserve the existing bar entry. Recorder commands report failures. IPC now exposes recorder version, PID, live frame freshness and combined clicks.
 
 ## 1.9.2 — 2026-09-25
 

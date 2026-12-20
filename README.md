@@ -1,12 +1,14 @@
 <div align="center">
 
-<img src="assets/screenshots/overview.png" width="900" alt="Trackpad Pulse Overview: a glowing trackpad beside today's touch count, distance, taps and clicks, peak speed and active time, an hour of touch history, the finger-speed distribution with the acceleration band shaded, and the gesture counts">
+<img src="assets/screenshots/overview.png" width="900" alt="Trackpad Pulse showing two live contacts, today’s activity, a contact map, touch history, finger speed and gesture totals">
+
+<small>All panel screenshots use simulated activity.</small>
 
 # Trackpad Pulse
 
 **Your trackpad, in motion.**
 
-A live trackpad on the Omarchy bar that lights where your fingers are, and behind it every number the pad can give you: touches, taps, scrolls, swipes, pinches, rejected palms, distance, speed, a week of history, and a finger-speed map drawn under the pointer acceleration curve so you can tune the curve against the hand that drives it.
+Watch your fingers move on the Omarchy bar. Open the dashboard to see live touches, today’s totals, and a week of history. Choose **Tune pointer** to compare your finger speeds with the acceleration curve in one click.
 
 ## [nixfred.com](https://nixfred.com)
 
@@ -34,20 +36,22 @@ The controls and the curve editor are **Trackpad Plus** by David Fano, kept whol
 
 ## The icon
 
-The bar entry is one glyph, no number. It is the trackpad: a glowing outline with a sensor grid, a scan line while it is idle, and a bright dot for every finger on the pad, trailing as it moves and rippling when it taps. Right-click switches the pad off and on.
+The bar entry is one glyph, no number. It is the trackpad: a glowing outline with a sensor grid, a scan line while it is idle, and a bright dot for every finger on the pad, trailing as it moves and rippling when it taps. Right-click for the power switch, icon animation, and six page shortcuts.
+
+<img src="assets/screenshots/chooser.png" width="480" alt="Right-click shortcuts with trackpad and animation switches">
 
 ---
 
 ## Overview
 
-Today, at a glance:
+The top row pairs live speed and touch positions with today’s totals and contact map.
 
 - **Touches, taps, clicks, pointer moves, two-finger scrolls, pinches, three- and four-finger swipes, and palms the firmware rejected.**
 - **Distance** your fingers travelled, in millimetres and metres, and how much of it was under two fingers.
 - **Peak speed** and when it happened, beside the median.
 - **Active time** and how much of it was actually moving.
 - **Continuous history**: touches per minute as bars, peak speed as a line, over one hour, a day or a week. Recorded while the panel is closed.
-- **Where your fingers live**: seconds of movement per 5 mm/s bin, with the median and 90th percentile marked and the active curve's acceleration band shaded.
+- **Finger speed** shows time spent in each 5 mm/s range. Lines mark the median and 90th percentile. Shading marks the active curve’s acceleration range.
 
 ---
 
@@ -59,7 +63,7 @@ Today, at a glance:
 
 libinput's custom acceleration profile takes device speed in units per millisecond on its x axis. Touchpad motion is normalized to 1000 dpi, so one unit per millisecond is 25.4 mm/s and the editor's graph spans roughly 0 to 100 mm/s of finger speed. That is a physical axis, and Trackpad Pulse has your finger speeds on it.
 
-So the editor draws the recorded distribution as bars under the curve, and the panel says what it means in words: *half of your movement is slower than 15 mm/s; this draft holds precision gain up to 33 mm/s and reaches full gain at 66 mm/s; 72% of your movement stays in the precision zone, 14% rides the transition, 15% is already at full gain.* Drag a handle and the sentence updates. Apply when the shape matches your hand.
+The bars under the curve show where you spend time. Drag a handle to see how much of your movement falls in the precision, transition and full gain ranges. Choose **Apply & try** to test the change.
 
 One default does not fit every pad, so **Mac-inspired** is sized per pad: its gains scale with how many screen pixels one millimetre of that pad has to cover, measured by the recorder from the pad's own resolution and the widest monitor. The shipped gains are the anchor at a 124 mm pad on a 1920-pixel screen; a big Magic Trackpad starts gentler, a small pad driving a wide desktop starts quicker, within 0.5–2×. Optimize then fits each pad to its own week of movement, never an average of two.
 
@@ -117,17 +121,19 @@ Every three- and four-finger swipe and pinch Hyprland offers, each with a search
 | **Zoom** | cursor zoom ×2, or live with the pinch |
 | **Trackpad Pulse** | open the dashboard, Optimize for my hand, trackpad off |
 
-Pick an action and it is live at once: the panel sends slot and action ids to the recorder, the recorder writes one Lua file of `hl.gesture` lines into `~/.local/state/omarchy/toggles/hypr/` through Trackpad Plus's hardened writer, and asks Hyprland to reload. Actions that follow your fingers (slide, move, resize, scroll the tape) own both directions of their axis. The suggested set is shown first and only applied when you say so: three fingers slide workspaces, swipe up for fullscreen, down for the scratchpad; four fingers step through themes left and right, change the background up, open the menu down, and pinch out to zoom.
+On the first visit, edit the suggested bindings in preview. Choose **Apply suggested** or **Apply changes** to activate the set. Once a set is active, each edit takes effect immediately. Trackpad Pulse writes one Lua file under `~/.local/state/omarchy/toggles/hypr/` and asks Hyprland to reload. If the reload fails, the previous file is restored. Sliding, moving, resizing and scrolling use both directions of an axis.
 
 ---
 
-## Every clock
+## Activity by period
 
-Distance travelled, touches, taps, clicks and active time over the trailing minute, the last hour, today, this week, this month, this year and all time. Seven cards on the Overview, the full table in the Touch lab with touches per hour of active use. Days are kept forever in a table of one row each, so "all time" means all time.
+Overview compares distance, touches, taps, clicks and active time for the last minute, last hour, today, trailing 7, 30 and 365 days, and all time. Touch lab adds touches per hour of active use. Minute records expire after seven days. Daily totals remain on the device indefinitely.
 
 ## Report
 
-This week against last: distance, touches, clicks and active time, a bar per day, busiest day and hour, palms rejected, and every Optimize pass with what it changed, its verdict and the reason. Three readings only a week of data can give:
+<img src="assets/screenshots/report.png" width="900" alt="A seven-day report with activity by app, mouse use and tuning history">
+
+The report compares the last seven days with the previous seven. Review your busiest day, palm rejections, recent tuning adjustments, and how often you switch to a mouse.
 
 - **Your hand.** A right hand parks its thumb bottom-left and drops its heel bottom-right; a left hand mirrors it. The heatmap and the rejected palms vote, and the verdict comes with its reasons and a confidence.
 - **Mouse vs trackpad.** Cursor motion with no finger on the pad is a mouse. The share of your active time on each, and an opt-in **auto-off**: after 15 seconds of mouse use the pad is switched off through Trackpad Plus's own per-device setting, and a tap or a real move on the pad switches it straight back on. The kernel keeps reporting the pad while Hyprland ignores it, which is what makes the way back possible.
@@ -135,7 +141,7 @@ This week against last: distance, touches, clicks and active time, a bar per day
 
 ## Where you touch
 
-The Touch lab draws a heatmap of where your fingers land on the pad, per day, at the pad's real proportions, beside a bar for every hour of the day. A thumb parked in a corner, a palm zone the firmware keeps rejecting, the hour you actually work: all visible.
+Overview maps all finger contacts at the pad’s physical proportions. Touch lab maps the starting points of stray touches alongside a chart of touches by hour.
 
 ---
 
@@ -185,7 +191,7 @@ Nothing leaves the machine. History lives in `~/.local/state/trackpad-pulse/`, t
 omarchy plugin add https://github.com/nixfred/trackpad.pulse.git --enable
 ```
 
-The widget appears on the right of the bar as soon as a trackpad is detected. The first time it loads it installs and starts `trackpad-pulse.service` in your user scope, so the counts begin on their own. **Stop the recorder** on the Touch lab stops it for good, until you press **Start the recorder**. Or install everything in one go from a checkout:
+The widget appears on the right of the bar as soon as a trackpad is detected. The first time it loads it installs and starts `trackpad-pulse.service` in your user scope, so the counts begin on their own. In Touch lab, **Stop recorder** keeps it stopped until you choose **Start recorder**. Or install everything in one go from a checkout:
 
 ```sh
 git clone https://github.com/nixfred/trackpad.pulse.git
@@ -193,7 +199,7 @@ cd trackpad.pulse
 python3 install.py
 ```
 
-`install.py` publishes the plugin, starts the recorder, places the widget through the running shell, and disables Trackpad Plus and the original touchpad widget if they are enabled, without deleting them. All three read and write the same settings files, so your per-device values carry over untouched.
+`install.py` backs up the old files, publishes the plugin and starts the recorder. On first install it places the widget and disables the older Trackpad Plus and touchpad widgets. An upgrade preserves an existing bar position and inline settings. All three read and write the same settings files, so your per-device values carry over untouched.
 
 Requires Omarchy's Quickshell shell and Lua-based Hyprland configuration (tested with Hyprland 0.56.2), Python 3, libinput with custom acceleration support (`libinput.so.10`), and GNU `timeout`. The recorder is Python 3 standard library only.
 
@@ -213,11 +219,15 @@ omarchy-shell nixfred.trackpad-pulse open        # the dashboard
 omarchy-shell nixfred.trackpad-pulse close
 omarchy-shell nixfred.trackpad-pulse toggle
 omarchy-shell nixfred.trackpad-pulse chooser     # what right-click opens
-omarchy-shell nixfred.trackpad-pulse page feel   # overview · controls · feel · lab · about
+omarchy-shell nixfred.trackpad-pulse page feel   # overview · controls · feel · gestures · lab · report · about
 omarchy-shell nixfred.trackpad-pulse gestures    # the Gestures page
+omarchy-shell nixfred.trackpad-pulse report      # the weekly report
+omarchy-shell nixfred.trackpad-pulse optimize    # review a proposal
 omarchy-shell nixfred.trackpad-pulse enable false  # the pad off; true puts it back
 omarchy-shell nixfred.trackpad-pulse status      # JSON: device, access, today's counts, panel size
 ```
+
+After an upgrade, check `status` for matching `version` and `recorderVersion`, a current `recorderPid`, and `stale: false`. The recorder reads its version once at startup. `frameFresh` normally becomes false when the trackpad is idle.
 
 `enable` is the one to bind to a key if you type on an external keyboard with the laptop open.
 

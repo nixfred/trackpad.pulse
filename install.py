@@ -136,12 +136,15 @@ def main():
     config = home / '.config/omarchy/shell.json'
     dest = config.parent / 'plugins' / PLUGIN_ID
     units = home / '.config/systemd/user'
-    linked = symlinked_ancestors(config, dest, units)
+    linked = symlinked_ancestors(config, dest, units, *(units / unit for unit in UNITS))
     if linked:
         raise RuntimeError('Resolve symlinked install destinations explicitly before installing: ' + ', '.join(linked))
     config.parent.mkdir(parents=True, exist_ok=True)
     raw = config.read_bytes() if config.exists() else b'{}'
     update_layout(raw)
+    layout = (json.loads(raw) if raw.strip() else {}).get('bar', {}).get('layout', {})
+    placements = sum(entry_id(entry) == PLUGIN_ID for section in ('left', 'center', 'right')
+                     for entry in layout.get(section, []))
     config_mode = stat.S_IMODE(config.stat().st_mode) & 0o777 if config.exists() else 0o644
 
     backups = home / '.local/state/omarchy/backups'
@@ -156,34 +159,49 @@ def main():
         if (units / unit).exists():
             shutil.copy2(units / unit, backup / unit)
 
-    staging = dest.parent / ('.' + PLUGIN_ID + '.incoming')
-    retired = dest.parent / ('.' + PLUGIN_ID + '.previous')
-    shutil.rmtree(staging, ignore_errors=True)
+    def systemctl(verb, unit):
+        return subprocess.run(['systemctl', '--user', verb, unit], capture_output=True,
+                              timeout=30, check=False).returncode == 0
+
+    was_active = {unit: systemctl('is-active', unit) for unit in UNITS}
+    was_enabled = {unit: systemctl('is-enabled', unit) for unit in UNITS}
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Keep both renames on the plugin filesystem. A failed swap must never
+    # strand the previous plugin or reuse another install's staging area.
+    staging = Path(tempfile.mkdtemp(prefix='.' + PLUGIN_ID + '.incoming-', dir=dest.parent))
+    retired = staging.with_name(staging.name + '.previous')
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        staging.mkdir()
         stage(source, staging)
-        shutil.rmtree(retired, ignore_errors=True)
         if dest.exists():
             dest.rename(retired)
         staging.rename(dest)
     except Exception:
+        if retired.exists():
+            retired.rename(dest)
         shutil.rmtree(staging, ignore_errors=True)
-        print('Publication failed; the previous release is still in place. Rollback copies: ' + str(backup))
+        print('Publication failed. Rollback copies: ' + str(backup))
         raise
 
     def unpublish():
-        if not retired.exists():
-            return
-        shutil.rmtree(dest, ignore_errors=True)
-        retired.rename(dest)
+        for unit in UNITS:
+            if not was_active[unit]:
+                systemctl('stop', unit)
+            if not was_enabled[unit]:
+                systemctl('disable', unit)
+        dest.rename(staging)
+        if retired.exists():
+            retired.rename(dest)
         for unit in UNITS:
             saved = backup / unit
             if saved.is_file():
                 shutil.copy2(saved, units / unit)
+            else:
+                (units / unit).unlink(missing_ok=True)
         subprocess.run(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=30, check=False)
         for unit in UNITS:
-            subprocess.run(['systemctl', '--user', 'restart', unit], capture_output=True, timeout=30, check=False)
+            if was_active[unit]:
+                systemctl('restart', unit)
+        shutil.rmtree(staging, ignore_errors=True)
 
     try:
         units.mkdir(parents=True, exist_ok=True)
@@ -200,12 +218,14 @@ def main():
             subprocess.run(['systemctl', '--user', 'enable', unit], check=True, timeout=30)
             subprocess.run(['systemctl', '--user', 'restart', unit], check=True, timeout=30)
         subprocess.run(['omarchy-shell', 'shell', 'rescanPlugins'], check=True, timeout=30)
-        retire_superseded()
-        if not place_through_shell():
-            atomic_write(config, update_layout(config.read_bytes()), config_mode)
+        # Re-placing an existing widget can move it or lose its inline preferences.
+        if placements != 1:
+            if not place_through_shell():
+                atomic_write(config, update_layout(config.read_bytes() if config.exists() else raw), config_mode)
+            retire_superseded()
     except Exception:
         unpublish()
-        print('Install did not complete; the previous release was put back. Rollback copies: ' + str(backup))
+        print('Install did not complete. Restored the previous files. Rollback copies: ' + str(backup))
         raise
     shutil.rmtree(retired, ignore_errors=True)
     print('Installed Trackpad Pulse. Backup: ' + str(backup))

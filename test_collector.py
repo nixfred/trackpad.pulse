@@ -13,6 +13,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'collectors'))
 import trackpad_pulse as tp  # noqa: E402
@@ -250,11 +251,115 @@ B: ABS=2e0800000000003
         self.assertFalse(tp.bit('2e0800000000003', tp.ABS_MT_PRESSURE))
 
 
+class RecorderTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        state = patch.object(tp, 'STATE', Path(directory.name))
+        state.start()
+        self.addCleanup(state.stop)
+        self.rec = tp.Recorder()
+        self.addCleanup(self.rec.db.close)
+        self.now = tp.time.time()
+
+    def test_auto_off_sees_a_finished_tap_after_gather(self):
+        rec = self.rec
+        p = pad(tp.time.monotonic())
+        p.info['device'] = 'apple'
+        rec.pads['test'] = (0, p)
+        rec.auto_off_wanted = rec.pad_off_by_us = True
+        rec.off_device = 'apple'
+        rec.auto_off_checked = self.now
+        rec.pad_off_at = self.now - tp.AUTO_OFF_MIN - 1
+        finger = Finger(p, 0, 42)
+        start = tp.time.monotonic()
+        finger.down(500, 400, start)
+        sync(p, start, True)
+        finger.up(start + 0.1)
+        sync(p, start + 0.1, False)
+        with patch.object(rec, 'set_pad', return_value=True) as switch:
+            rec.gather(self.now)
+            self.assertFalse(p.sessions)
+            rec.auto_off(self.now)
+            switch.assert_called_once_with(True)
+            self.assertFalse(rec.pad_off_by_us)
+
+    def test_auto_off_does_not_claim_a_manually_disabled_pad(self):
+        with patch.object(tp, 'current_settings', return_value={'device': 'apple', 'enabled': False}), \
+                patch.object(tp.subprocess, 'run') as write:
+            self.assertFalse(self.rec.set_pad(False))
+            write.assert_not_called()
+
+    def test_missing_explicit_device_does_not_redirect_to_first_connected_pad(self):
+        state = {'devices': [{'id': 'other', 'connected': True, 'settings': {}}]}
+        with patch.object(tp.subprocess, 'run', return_value=types.SimpleNamespace(stdout=json.dumps(state), returncode=0)):
+            with self.assertRaises(RuntimeError):
+                tp.current_settings('missing')
+
+    def test_midnight_preserves_final_clicks_and_mouse_time(self):
+        rec = self.rec
+        rec.today = rec._fresh_today(self.now - 86400)
+        rec.today['counts']['clicks'] = 16
+        tp.record_day(rec.db, rec.today)
+        rec.today['counts']['rightClicks'] = 2
+        rec.mouse.active = 3.5
+        rec.roll(self.now)
+        self.assertEqual(rec.db.execute('SELECT clicks, mouse FROM days').fetchone(), (18, 3.5))
+        self.assertEqual(rec.today['counts']['clicks'], 0)
+        self.assertEqual(rec.mouse.active, 0)
+
+    def test_partial_snapshots_recover_without_poisoning_new_counts(self):
+        path = tp.STATE / 'today.json'
+        for bad in ([], None, 7):
+            path.write_text(json.dumps(bad))
+            self.assertEqual(self.rec._load_today()['counts']['clicks'], 0)
+        path.write_text(json.dumps({'day': self.rec.today['day'], 'counts': {'touches': 7, 'moves': None},
+                                    'mouse': {}, 'hist': None, 'cursor': {'hist': []}}))
+        day = self.rec._load_today()
+        self.assertEqual((day['counts']['touches'], day['counts']['moves']), (7, 0))
+        self.assertEqual(day['mouse']['active'], 0)
+        self.assertEqual(len(day['hist']), tp.BINS + 1)
+        self.assertEqual(len(day['cursor']['hist']), tp.BINS + 1)
+
+    def test_cursor_units_never_enter_physical_distance_or_optimizer(self):
+        db, now = self.rec.db, self.now
+        for i, source in enumerate(('evdev', 'cursor')):
+            tp.record(db, now - 90 + i, dict(tp.zero_counters(), distance=80, peak=150), [2.0], source)
+        self.assertEqual(tp.load_hist(db, now - 3600, 'apple')[0], 2)
+        self.assertEqual(tp.week_summary(db, now)['distance'], 80)
+        self.assertEqual(tp.history(db, 3600, now)['distance'], 80)
+        self.assertEqual(tp.windows(db, self.rec.today, now)['hour']['distance'], 80)
+
+    def test_hour_includes_open_minute_and_calendar_week_crosses_dst(self):
+        self.rec.minute['counts']['rightClicks'] = 3
+        self.assertEqual(self.rec.snapshot(self.now)['windows']['hour']['clicks'], 3)
+        previous = os.environ.get('TZ')
+        try:
+            os.environ['TZ'] = 'America/New_York'
+            tp.time.tzset()
+            early = tp.time.mktime((2026, 3, 9, 0, 10, 0, 0, 0, -1))
+            self.assertEqual(tp.days_ago(early, 6), '2026-03-03')
+        finally:
+            if previous is None:
+                os.environ.pop('TZ', None)
+            else:
+                os.environ['TZ'] = previous
+            tp.time.tzset()
+
+    def test_old_auto_banner_cannot_revert_newer_manual_change(self):
+        tp.optimize_applied({'device': 'apple', 'changes': [{'key': 'scroll', 'from': .2, 'to': .22}]})
+        with patch.object(tp, 'current_settings') as current:
+            with self.assertRaises(RuntimeError):
+                tp.optimize_undo_last({'device': 'apple', 'signature': 'old-auto-pass'})
+            current.assert_not_called()
+
+
 class HistoryTests(unittest.TestCase):
     def test_buckets_sum_touches_and_keep_the_peak(self):
         with tempfile.TemporaryDirectory() as directory:
             tp.STATE = Path(directory)
             db = tp.db_open()
+            self.addCleanup(db.close)
             now = 1_000_000.0
             for minute in range(30):
                 counts = dict(tp.zero_counters(), touches=2, taps=1, distance=10.0, active=5.0, peak=50.0 + minute)
@@ -300,6 +405,22 @@ class ServiceTests(unittest.TestCase):
         tp.STATE, tp.service_status, tp.install_service, tp.subprocess.run, home = self.saved
         os.environ['HOME'] = home
         self.directory.cleanup()
+
+    def test_failed_stop_leaves_unit_and_reports_failure(self):
+        tp.install_service()
+        unit = Path(self.directory.name) / '.config/systemd/user' / tp.UNIT_NAME
+        tp.subprocess.run = lambda *a, **kw: types.SimpleNamespace(returncode=1, stderr='stop denied')
+        with self.assertRaisesRegex(RuntimeError, 'stop denied'):
+            tp.uninstall_service()
+        self.assertTrue(unit.exists())
+        self.assertFalse((tp.STATE / tp.RECORDER_STOPPED_MARKER).exists())
+
+    def test_failed_restart_keeps_explicit_stop(self):
+        tp.uninstall_service()
+        tp.subprocess.run = lambda *a, **kw: types.SimpleNamespace(returncode=1, stderr='restart denied')
+        with self.assertRaisesRegex(RuntimeError, 'restart denied'):
+            tp.install_service()
+        self.assertTrue((tp.STATE / tp.RECORDER_STOPPED_MARKER).exists())
 
     def test_stop_leaves_a_marker_and_start_clears_it(self):
         tp.uninstall_service()
@@ -701,6 +822,7 @@ class OptimizerTests(unittest.TestCase):
             self.assertEqual(tp.load_log()[2]['judgement'], 'kept by you')
             # the sessions table and the real optimize() path still round-trip
             db = tp.db_open()
+            self.addCleanup(db.close)
             recs = [{'wall': 5.0, 'start': 0, 'end': 0.3, 'kind': 'move', 'fingers': 1, 'duration': 0.3, 'dist': 20.0, 'peak': 100.0, 'mean': 66.0, 'dx': 20.0, 'dy': 0.0, 'flag': '', 'ref': 0.0}]
             tp.record_sessions(db, recs)
             rows = tp.load_sessions(db, 0)
@@ -748,6 +870,15 @@ class AutoOptimizeTests(unittest.TestCase):
         out = tp.revert_changes([{'key': 'profile', 'from': 'adaptive', 'to': 'custom'}, {'key': 'start', 'from': None, 'to': 0.6}], 'Worse.', 5.0, proposal)
         self.assertEqual((out[0]['key'], out[0]['to']), ('profile', 'adaptive'))
         self.assertEqual(proposal['profile'], 'adaptive')
+
+    def test_curve_positions_use_editor_percentages_without_changing_settings(self):
+        changes = [{'key': 'start', 'label': 'Start', 'from': None, 'to': 1.57},
+                   {'key': 'end', 'label': 'End', 'from': 2, 'to': 3.74}]
+        signature = tp.hint_signature(changes)
+        note = tp.auto_summary({'ts': 7, 'changes': changes})
+        self.assertIn('39.25%', note['summary'])
+        self.assertIn('End 50.00% → 93.50%', note['summary'])
+        self.assertEqual(tp.hint_signature(changes), signature)
 
     def test_auto_summary_names_what_happened(self):
         note = tp.auto_summary({'ts': 1000.0, 'changes': self.proposal()['changes'] and [dict(self.proposal()['changes'][0], reason='42% of fast moves overshot.')]})
@@ -841,13 +972,14 @@ class StrayTouchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tp.STATE = Path(directory)
             db = tp.db_open()
+            self.addCleanup(db.close)
             a['cursor'], a['stray'] = 5.0, 'rest'
             tp.record_sessions(db, [a, b])
             rows = tp.load_sessions(db, 0)
             self.assertEqual((rows[0]['stray'], rows[0]['cursor']), ('rest', 5.0))
             self.assertLess(rows[0]['x0'], 0.1)
             self.assertIsNone(rows[0]['gap'])
-            today = tp.Recorder._fresh_today(None, 1_000_000.0)
+            today = tp.Recorder._fresh_today(1_000_000.0)
             today['counts']['strays'], today['counts']['strayReverts'], today['counts']['strayRegrets'] = 4, 2, 1
             tp.record_day(db, today)
             self.assertEqual(db.execute('SELECT strays, strayReverts, strayRegrets FROM days').fetchone(), (4, 2, 1))
@@ -876,11 +1008,12 @@ class DataFeatureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tp.STATE = Path(directory)
             db = tp.db_open()
+            self.addCleanup(db.close)
             now = 1_700_000_000.0
-            today = tp.Recorder._fresh_today(None, now)
+            today = tp.Recorder._fresh_today(now)
             today['counts']['distance'] = 500.0; today['counts']['touches'] = 5; today['counts']['active'] = 30.0
             for back in (1, 2, 10, 40):
-                past = tp.Recorder._fresh_today(None, now - back * 86400)
+                past = tp.Recorder._fresh_today(now - back * 86400)
                 past['counts']['distance'] = 1000.0 * back; past['counts']['touches'] = 10 * back; past['counts']['active'] = 60.0
                 tp.record_day(db, past)
             tp.record_day(db, today)
@@ -903,12 +1036,13 @@ class DataFeatureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tp.STATE = Path(directory)
             db = tp.db_open()
+            self.addCleanup(db.close)
             now = 1_700_000_000.0
             for back in (900, 400, 30, 3):
-                past = tp.Recorder._fresh_today(None, now - back * 86400)
+                past = tp.Recorder._fresh_today(now - back * 86400)
                 past['counts']['clicks'] = 100; past['counts']['rightClicks'] = 7
                 tp.record_day(db, past)
-            today = tp.Recorder._fresh_today(None, now)
+            today = tp.Recorder._fresh_today(now)
             today['counts']['clicks'] = 5; today['counts']['rightClicks'] = 1
             tp.record_day(db, today)
             tp.record(db, now, dict(tp.zero_counters(), clicks=5), [0.0] * (tp.BINS + 1), 'evdev')
@@ -920,6 +1054,21 @@ class DataFeatureTests(unittest.TestCase):
 
 
 class GestureTests(unittest.TestCase):
+    def test_failed_reload_restores_gesture_file_and_map(self):
+        with tempfile.TemporaryDirectory() as path:
+            state = Path(path)
+            lua = state / 'gestures.lua'
+            with patch.object(tp, 'GESTURES_LUA', lua), patch.object(tp, 'STATE', state), patch.object(tp, '_reload_hyprland') as reload:
+                tp.gestures_apply({'3-left': 'ws-slide'})
+                old_lua = lua.read_text()
+                old_map = (state / 'gestures.json').read_text()
+                reload.side_effect = RuntimeError('reload failed')
+                for change in (lambda: tp.gestures_apply({}), tp.gestures_remove):
+                    with self.assertRaisesRegex(RuntimeError, 'reload failed'):
+                        change()
+                    self.assertEqual(lua.read_text(), old_lua)
+                    self.assertEqual((state / 'gestures.json').read_text(), old_map)
+
     def test_pair_actions_own_their_axis_and_unknowns_are_refused(self):
         clean = tp.normalize_gestures({'3-left': 'ws-slide', '4-up': 'bg-next'})
         self.assertEqual(clean['3-right'], 'ws-slide', 'the partner direction mirrors a pair action')
@@ -997,18 +1146,28 @@ class HandMouseReportTests(unittest.TestCase):
         m.observe(300, 100, 40.0, False)   # 13 s of silence ends the streak
         self.assertLess(m.streak, 1.0)
 
+    def test_empty_report_has_no_busiest_day_or_hour(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tp, 'STATE', Path(directory)):
+            db = tp.db_open()
+            self.addCleanup(db.close)
+            now = 1_700_000_000.0
+            result = tp.report(db, tp.Recorder._fresh_today(now), [], now)
+            self.assertFalse(result['busiestDay'])
+            self.assertIsNone(result['busiestHour'])
+
     def test_report_totals_days_apps_and_optimize_history(self):
         with tempfile.TemporaryDirectory() as directory:
             tp.STATE = Path(directory)
             db = tp.db_open()
+            self.addCleanup(db.close)
             now = 1_700_000_000.0
             for back in range(1, 10):
-                past = tp.Recorder._fresh_today(None, now - back * 86400)
+                past = tp.Recorder._fresh_today(now - back * 86400)
                 past['counts']['touches'] = 100; past['counts']['distance'] = 1000.0; past['counts']['clicks'] = 5
                 past['apps'] = {'brave': {'touches': 60, 'distance': 600.0, 'active': 30.0}, 'kitty': {'touches': 40, 'distance': 400.0, 'active': 20.0}}
                 past['mouse'] = {'active': 120.0, 'distance': 5000.0}
                 tp.record_day(db, past)
-            today = tp.Recorder._fresh_today(None, now)
+            today = tp.Recorder._fresh_today(now)
             today['counts']['touches'] = 7; today['apps'] = {'kitty': {'touches': 7, 'distance': 70.0, 'active': 3.0}}
             log = [{'ts': now - 3 * 86400, 'applied': True, 'changes': [{'key': 'start', 'label': 'Start'}], 'evidence': {'correctionRate': 0.2}, 'verdict': 'fit'}]
             r = tp.report(db, today, log, now)

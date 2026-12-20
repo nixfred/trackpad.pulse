@@ -34,7 +34,7 @@ ShellRoot {
     property bool chooseMode: false
     property string active: "overview"
     property bool enabled: true
-    property var pages: [{key: "overview"}, {key: "controls"}, {key: "feel"}, {key: "lab"}, {key: "about"}]
+    property var pages: [{key: "overview"}, {key: "controls"}, {key: "feel"}, {key: "gestures"}, {key: "lab"}, {key: "report"}, {key: "about"}]
     property string actionStatus: ""
     function open() { opened = true }
     function close() { opened = false }
@@ -85,11 +85,12 @@ ShellRoot {
             check('open', 'true'); check('close', 'false'); check('toggle', 'true'); check('hide', 'false'); check('show', 'true')
             check('chooser', 'true', probe='chooseMode'); check('open', 'false', probe='chooseMode')
             check('page', 'lab', 'lab', probe='active'); check('page', 'lab', 'bogus', probe='active')
+            check('gestures', 'gestures', probe='active'); check('report', 'report', probe='active')
             check('enable', 'false', 'false', probe='enabled'); check('enable', 'true', 'true', probe='enabled')
             check('optimize', 'true', probe='optimized'); check('optimize', 'feel', probe='active')
             status = ipc(target, 'status')
             assert status.returncode == 0 and json.loads(status.stdout)['active'] == 'feel', status.stdout
-            print('Trackpad Pulse IPC verified in an isolated offscreen Quickshell instance: open, close, show, hide, toggle, chooser, page, enable, optimize and status.')
+            print('Trackpad Pulse IPC verified in an isolated offscreen Quickshell instance: open, close, show, hide, toggle, chooser, page, gestures, report, enable, optimize and status.')
         finally:
             server.terminate()
             try:

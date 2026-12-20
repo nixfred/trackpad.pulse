@@ -64,6 +64,8 @@ FocusScope {
   }
   onDraftChanged: graph.requestPaint()
   onSpeedHistogramChanged: graph.requestPaint()
+  onHistogramColorChanged: graph.requestPaint()
+  onHistogramBinUnitsChanged: graph.requestPaint()
   onGainMaximumChanged: graph.requestPaint()
   onForegroundChanged: graph.requestPaint()
   onAccentChanged: graph.requestPaint()
@@ -257,14 +259,14 @@ FocusScope {
             ctx.fillRect(plot.px(0), plot.topInset, plot.px(editor.draft.curve.start) - plot.px(0), plot.plotHeight)
             // The recorded finger-speed distribution, as bars under the curve.
             var bins = editor.speedHistogram || [], peakBin = 0
-            for (var b = 0; b < bins.length; b++) peakBin = Math.max(peakBin, Number(bins[b]) || 0)
+            for (let b = 0; b < bins.length; b++) peakBin = Math.max(peakBin, Number(bins[b]) || 0)
             if (peakBin > 0) {
               ctx.fillStyle = Qt.alpha(editor.histogramColor, 0.22)
-              for (var h = 0; h < bins.length; h++) {
-                var left = h * editor.histogramBinUnits
+              for (let h = 0; h < bins.length; h++) {
+                let left = h * editor.histogramBinUnits
                 if (left >= 4) break
-                var right = Math.min(4, (h + 1) * editor.histogramBinUnits)
-                var share = (Number(bins[h]) || 0) / peakBin
+                let right = Math.min(4, (h + 1) * editor.histogramBinUnits)
+                let share = (Number(bins[h]) || 0) / peakBin
                 ctx.fillRect(plot.px(left) + 0.5, plot.topInset + plot.plotHeight * (1 - share * 0.85), Math.max(1, plot.px(right) - plot.px(left) - 1), plot.plotHeight * share * 0.85)
               }
             }
@@ -272,8 +274,8 @@ FocusScope {
             ctx.font = (10 * editor.uiScale) + "px sans-serif"
             ctx.textAlign = "right"
             var divisions = editor.gainMaximum === 3 ? 3 : 4
-            for (var tick = 0; tick <= divisions; tick++) {
-              var n = editor.gainMaximum * tick / divisions
+            for (let tick = 0; tick <= divisions; tick++) {
+              let n = editor.gainMaximum * tick / divisions
               ctx.strokeStyle = Qt.alpha(editor.foreground, n === 1 ? 0.3 : 0.12)
               ctx.beginPath(); ctx.moveTo(plot.px(0), plot.py(n)); ctx.lineTo(plot.px(4), plot.py(n)); ctx.stroke()
               ctx.fillStyle = Qt.alpha(editor.foreground, 0.65)
@@ -282,9 +284,9 @@ FocusScope {
             ctx.strokeStyle = editor.accent
             ctx.lineWidth = 2.5 * editor.uiScale
             ctx.beginPath()
-            for (var i = 0; i <= 160; i++) {
-              var speed = i / 40
-              var x = plot.px(speed), y = plot.py(Curve.sampledGain(editor.draft.curve, speed, samples))
+            for (let i = 0; i <= 160; i++) {
+              let speed = i / 40
+              let x = plot.px(speed), y = plot.py(Curve.sampledGain(editor.draft.curve, speed, samples))
               if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
             }
             ctx.stroke()
@@ -436,7 +438,7 @@ FocusScope {
           anchors.fill: parent; cursorShape: Qt.PointingHandCursor
           onClicked: {
             if (editor.targetShownAt > 0) {
-              var times = (editor.practiceTimes || []).slice()
+              let times = (editor.practiceTimes || []).slice()
               times.push(Date.now() - editor.targetShownAt)
               editor.practiceTimes = times.slice(-20)
             }

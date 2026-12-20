@@ -37,8 +37,11 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import tempfile
 import time
 from collections import deque
+from contextlib import closing
+from datetime import date, timedelta
 
 STATE = Path(os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')) / 'trackpad-pulse'
 RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR') or ('/run/user/' + str(os.getuid()))) / 'trackpad-pulse'
@@ -181,9 +184,14 @@ def read(path):
 def atomic(directory, name, value):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = directory / name
-    tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(value, separators=(',', ':'), ensure_ascii=True))
-    tmp.replace(path)
+    # The daemon and short-lived helpers can publish the same file concurrently.
+    fd, tmp = tempfile.mkstemp(prefix='.' + name + '.', dir=directory)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(value, stream, separators=(',', ':'), ensure_ascii=True)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def bit(words, index):
@@ -931,7 +939,7 @@ def record_day(db, today):
 def stray_summary(db, today, now):
     """Stray touches this week and today, and how the guard did."""
     row = db.execute('SELECT SUM(strays), SUM(strayReverts), SUM(strayRegrets) FROM days WHERE day >= ? AND day < ?',
-                     (day_key(now - 6 * 86400), today['day'])).fetchone()
+                     (days_ago(now, 6), today['day'])).fetchone()
     c = today['counts']
     return {'today': c.get('strays', 0), 'week': (row[0] or 0) + c.get('strays', 0),
             'reverts': (row[1] or 0) + c.get('strayReverts', 0), 'regrets': (row[2] or 0) + c.get('strayRegrets', 0),
@@ -943,11 +951,11 @@ def report(db, today, log, now):
     def rows(since, until):
         return db.execute('SELECT day, touches, taps, clicks, distance, active, mouse, peak, gestures, palms, apps FROM days WHERE day >= ? AND day < ? ORDER BY day',
                           (since, until)).fetchall()
-    week = rows(day_key(now - 6 * 86400), today['day']) + [(today['day'], today['counts']['touches'],
+    week = rows(days_ago(now, 6), today['day']) + [(today['day'], today['counts']['touches'],
             today['counts']['taps'] + today['counts']['taps2'] + today['counts']['taps3'], today['counts']['clicks'] + today['counts']['rightClicks'],
             today['counts']['distance'], today['counts']['active'], (today.get('mouse') or {}).get('active', 0.0), today.get('peak', 0.0),
             today['counts']['pinches'] + today['counts']['swipes3'] + today['counts']['swipes4'], today['counts']['palms'], json.dumps(today.get('apps') or {}))]
-    last = rows(day_key(now - 13 * 86400), day_key(now - 6 * 86400))
+    last = rows(days_ago(now, 13), days_ago(now, 6))
 
     def total(rs, i):
         return sum((r[i] or 0) for r in rs)
@@ -961,7 +969,8 @@ def report(db, today, log, now):
         except (ValueError, AttributeError):
             pass
     top = sorted(apps.items(), key=lambda kv: kv[1]['touches'], reverse=True)[:8]
-    busiest = max(week, key=lambda r: r[1] or 0) if week else None
+    busiest = max(week, key=lambda r: r[1] or 0) if total(week, 1) else None
+    hours = (today.get('hours') or [])[:24]
     heat = today.get('heat') or []
     hand = hand_verdict(heat, today.get('palmX', 0.0), today.get('palmN', 0))
     return {'ts': now, 'days': [{'day': r[0], 'touches': r[1] or 0, 'taps': r[2] or 0, 'clicks': r[3] or 0, 'distance': round(r[4] or 0, 1),
@@ -969,7 +978,7 @@ def report(db, today, log, now):
             'week': {'distance': total(week, 4), 'touches': total(week, 1), 'taps': total(week, 2), 'clicks': total(week, 3), 'active': total(week, 5),
                      'mouse': total(week, 6), 'gestures': total(week, 8), 'palms': total(week, 9), 'peak': max((r[7] or 0) for r in week) if week else 0, 'days': len(week)},
             'lastWeek': {'distance': total(last, 4), 'touches': total(last, 1), 'clicks': total(last, 3), 'active': total(last, 5), 'days': len(last)},
-            'busiestDay': busiest[0] if busiest else '', 'busiestHour': max(range(24), key=lambda h: (today.get('hours') or [0] * 24)[h]) if today.get('hours') else None,
+            'busiestDay': busiest[0] if busiest else '', 'busiestHour': max(range(len(hours)), key=hours.__getitem__) if any(hours) else None,
             'apps': [{'app': name, **vals} for name, vals in top], 'hand': hand,
             'palms': {'today': today['counts']['palms'], 'x': round(today.get('palmX', 0.0) / max(1, today.get('palmN', 0)), 2) if today.get('palmN') else None},
             'autoOff': {'today': today.get('autoOff', 0)},
@@ -990,7 +999,7 @@ def counts_window(c):
             'clicks': c.get('clicks', 0) + c.get('rightClicks', 0), 'active': c.get('active', 0.0)}
 
 
-def windows(db, today, now, recent=None):
+def windows(db, today, now, recent=None, pending=None):
     """Distance, touches, taps, clicks and active time over the last minute, hour, today, week, month, year and all time.
 
     `recent` is the recorder's rolling list of (bucketStart, counts) ten-second
@@ -1003,7 +1012,11 @@ def windows(db, today, now, recent=None):
         if start >= now - 60:
             for k, val in counts_window(counts).items():
                 minute[k] += val
-    hour = db.execute('SELECT SUM(distance), SUM(touches), SUM(taps), SUM(clicks), SUM(active) FROM minutes WHERE ts >= ?', (now - 3600,)).fetchone()
+    hour = db.execute('SELECT SUM(distance), SUM(touches), SUM(taps), SUM(clicks), SUM(active) FROM minutes WHERE source = \'evdev\' AND ts >= ?', (now - 3600,)).fetchone()
+
+    # The current, unflushed minute isn't in SQLite yet.
+    hour_live = counts_window(pending or {})
+    hour = [(value or 0) + hour_live[key] for key, value in zip(WINDOW_KEYS, hour)]
 
     def span(since_day):
         row = db.execute('SELECT SUM(distance), SUM(touches), SUM(taps), SUM(clicks), SUM(active), COUNT(*) FROM days WHERE day >= ? AND day < ?', (since_day, today['day'])).fetchone()
@@ -1012,8 +1025,8 @@ def windows(db, today, now, recent=None):
     first = db.execute('SELECT MIN(day) FROM days').fetchone()[0] or today['day']
     return {'minute': minute,
             'hour': {'distance': hour[0] or 0, 'touches': hour[1] or 0, 'taps': hour[2] or 0, 'clicks': hour[3] or 0, 'active': hour[4] or 0},
-            'today': live, 'week': span(day_key(now - 6 * 86400)), 'month': span(day_key(now - 29 * 86400)),
-            'year': span(day_key(now - 364 * 86400)), 'all': span('0000-00-00'), 'firstDay': min(first, today['day'])}
+            'today': live, 'week': span(days_ago(now, 6)), 'month': span(days_ago(now, 29)),
+            'year': span(days_ago(now, 364)), 'all': span('0000-00-00'), 'firstDay': min(first, today['day'])}
 
 
 def record_sessions(db, recs):
@@ -1041,9 +1054,9 @@ def load_hist(db, since, device=None):
     if device:
         first = db.execute('SELECT MIN(ts) FROM pad_minutes').fetchone()[0]
         rows = db.execute('SELECT hist FROM pad_minutes WHERE ts >= ? AND device = ? UNION ALL '
-                          'SELECT hist FROM minutes WHERE ts >= ? AND ts < ?', (since, device, since, first if first is not None else float('inf'))).fetchall()
+                          'SELECT hist FROM minutes WHERE source = \'evdev\' AND ts >= ? AND ts < ?', (since, device, since, first if first is not None else float('inf'))).fetchall()
     else:
-        rows = db.execute('SELECT hist FROM minutes WHERE ts >= ?', (since,)).fetchall()
+        rows = db.execute('SELECT hist FROM minutes WHERE source = \'evdev\' AND ts >= ?', (since,)).fetchall()
     for (raw,) in rows:
         try:
             for i, v in enumerate(json.loads(raw)[:BINS + 1]):
@@ -1073,7 +1086,7 @@ def history(db, seconds, now=None):
     now = time.time() if now is None else now
     bucket = max(60, seconds / 240)
     rows = db.execute('SELECT MIN(ts), SUM(touches), SUM(distance), MAX(peak), SUM(active), SUM(taps), boot, COUNT(*) FROM minutes '
-                      'WHERE ts>=? AND ts<=? GROUP BY CAST(ts/? AS INTEGER), boot ORDER BY MIN(ts)', (now - seconds, now, bucket)).fetchall()
+                      'WHERE source = \'evdev\' AND ts>=? AND ts<=? GROUP BY CAST(ts/? AS INTEGER), boot ORDER BY MIN(ts)', (now - seconds, now, bucket)).fetchall()
     points = [[r[0], r[1], round(r[2], 1), round(r[3], 1), round(r[4], 1), r[5], r[6]] for r in rows]
     return {'seconds': seconds, 'bucket': bucket, 'now': now, 'points': points, 'count': sum(r[7] for r in rows),
             'peak': max((r[3] for r in rows), default=0), 'touches': sum(r[1] for r in rows),
@@ -1082,16 +1095,15 @@ def history(db, seconds, now=None):
 
 def week_summary(db, now):
     row = db.execute('SELECT SUM(touches), SUM(taps), SUM(clicks), SUM(distance), SUM(scroll), SUM(swipes), SUM(palms), SUM(active), MAX(peak), COUNT(*) '
-                     'FROM minutes WHERE ts >= ?', (now - RETENTION,)).fetchone()
-    hist = [0.0] * (BINS + 1)
-    for (raw,) in db.execute('SELECT hist FROM minutes WHERE ts >= ?', (now - RETENTION,)):
-        try:
-            for i, v in enumerate(json.loads(raw)[:BINS + 1]):
-                hist[i] += v
-        except (ValueError, TypeError):
-            pass
+                     'FROM minutes WHERE source = \'evdev\' AND ts >= ?', (now - RETENTION,)).fetchone()
+    hist = load_hist(db, now - RETENTION)
     keys = ('touches', 'taps', 'clicks', 'distance', 'scroll', 'swipes', 'palms', 'active', 'peak', 'minutes')
     return dict({k: (row[i] or 0) for i, k in enumerate(keys)}, hist=[round(v, 2) for v in hist])
+
+
+def days_ago(ts, days):
+    """Count local dates, including the short and long days around DST."""
+    return (date.fromtimestamp(ts) - timedelta(days=days)).isoformat()
 
 
 def day_key(ts):
@@ -1100,6 +1112,11 @@ def day_key(ts):
 
 class Recorder:
     def __init__(self):
+        # Capture this once, so a running older recorder cannot claim an upgrade.
+        try:
+            self.version = json.loads((PLUGIN_ROOT / 'manifest.json').read_text())['version']
+        except (OSError, ValueError, KeyError, TypeError):
+            self.version = ''
         self.pads = {}          # node -> (fd, Pad)
         self.known = {}         # node -> info from /proc even when unopenable
         self.denied = {}        # node -> error text
@@ -1121,6 +1138,9 @@ class Recorder:
         self.last_cursor = 0.0
         self.pad_off_by_us = False
         self.pad_off_at = 0.0
+        self.off_device = None
+        self.wake_retry_at = 0.0
+        self.wake_requested = False
         self.auto_off_checked = 0.0
         self.auto_off_wanted = False
         self.stray_wanted = False
@@ -1135,32 +1155,44 @@ class Recorder:
         if self.recent:
             self.recent[-1][1][key] = self.recent[-1][1].get(key, 0) + n
 
-    def _load_today(self):
-        fresh = self._fresh_today(time.time())
+    @classmethod
+    def _load_today(cls):
+        fresh = cls._fresh_today(time.time())
         try:
             saved = json.loads((STATE / 'today.json').read_text())
-            if saved.get('day') == fresh['day'] and isinstance(saved.get('counts'), dict):
-                # Merge over a fresh record: a release that adds a counter must
-                # not choke on the file the previous release wrote.
-                fresh['counts'].update({k: saved['counts'].get(k, 0) for k in COUNTERS})
-                for key in ('hist', 'peak', 'peakAt', 'lastTouch', 'heat', 'hours', 'palmX', 'palmY', 'palmN', 'apps', 'mouse', 'autoOff', 'strayHeat'):
-                    if key in saved:
-                        fresh[key] = saved[key]
-                if len(fresh.get('heat') or []) != HEAT_W * HEAT_H:
-                    fresh['heat'] = [0] * (HEAT_W * HEAT_H)
-                if len(fresh.get('strayHeat') or []) != HEAT_W * HEAT_H:
-                    fresh['strayHeat'] = [0] * (HEAT_W * HEAT_H)
-                if len(fresh.get('hours') or []) != 24:
-                    fresh['hours'] = [0] * 24
-                if isinstance(saved.get('cursor'), dict):
-                    fresh['cursor'].update(saved['cursor'])
-                if len(fresh['hist']) != BINS + 1:
-                    fresh['hist'] = [0.0] * (BINS + 1)
-        except (OSError, ValueError, TypeError):
-            pass
+        except (OSError, ValueError):
+            return fresh
+        if not isinstance(saved, dict) or saved.get('day') != fresh['day']:
+            return fresh
+
+        # Keep valid fields from older versions, even if one counter or array
+        # is missing. Never replace a complete defaults dict with a partial one.
+        def number(value):
+            return type(value) in (int, float) and 0 <= value < float('inf')
+
+        def merge(target, data):
+            if not isinstance(data, dict):
+                return
+            for key, default in target.items():
+                value = data.get(key)
+                if isinstance(default, dict):
+                    merge(default, value)
+                elif isinstance(default, list):
+                    if isinstance(value, list) and len(value) == len(default) and all(map(number, value)):
+                        target[key] = value
+                elif number(default) and number(value):
+                    target[key] = value
+
+        merge(fresh, saved)
+        if isinstance(saved.get('apps'), dict):
+            for name, app in saved['apps'].items():
+                row = {'touches': 0, 'distance': 0.0, 'active': 0.0}
+                merge(row, app)
+                fresh['apps'][name] = row
         return fresh
 
-    def _fresh_today(self, ts):
+    @staticmethod
+    def _fresh_today(ts):
         return {'day': day_key(ts), 'counts': zero_counters(), 'hist': [0.0] * (BINS + 1), 'peak': 0.0, 'peakAt': 0.0, 'lastTouch': 0.0,
                 'heat': [0] * (HEAT_W * HEAT_H), 'strayHeat': [0] * (HEAT_W * HEAT_H), 'hours': [0] * 24, 'palmX': 0.0, 'palmY': 0.0, 'palmN': 0, 'apps': {},
                 'mouse': {'active': 0.0, 'distance': 0.0}, 'autoOff': 0,
@@ -1235,6 +1267,12 @@ class Recorder:
             pad.dirty = False
             finished, pad.sessions = pad.sessions, []
             self.pending_sessions.extend(finished)
+            # Ended sessions are consumed here, before auto_off runs. Keep
+            # the wake request across the minimum-off interval and retries.
+            if self.pad_off_by_us and pad.info.get('device') == self.off_device:
+                if any(r['wall'] >= self.pad_off_at and (r['kind'] == 'tap' or
+                       (r['kind'] == 'move' and r['dist'] >= DELIBERATE_MM)) for r in finished):
+                    self.wake_requested = True
             heat, hours, palm = pad.take_maps()
             for i, n in enumerate(heat):
                 if n:
@@ -1283,26 +1321,37 @@ class Recorder:
                 c[k] += v
             for i, v in enumerate(hist):
                 c['hist'][i] += v
-                self.minute['hist'][i] += v
-            self.minute['counts']['distance'] += counts['distance']
-            self.minute['counts']['active'] += counts['active']
-            self.minute['counts']['moving'] += counts['moving']
+            # A cursor's pixels must never enter the physical minute buckets,
+            # including when a pad is attached midway through a minute.
             if self.cursor.peak > c['peak']:
                 c['peak'], c['peakAt'] = self.cursor.peak, self.cursor.peak_at
-            self.minute['peak'] = max(self.minute['peak'], self.cursor.peak)
+            self.cursor.peak = 0.0
+        elif self.pads and self.cursor.counts['distance']:
+            # Mouse/guard polls also use Cursor. Discard those deltas so they
+            # cannot be replayed as cursor fallback when the pad disconnects.
+            self.cursor.take()
             self.cursor.peak = 0.0
 
-    def roll(self, now):
+    def collect_mouse(self):
+        taken = self.mouse.take()
+        self.today['mouse']['active'] += taken['active']
+        self.today['mouse']['distance'] += taken['distance']
+
+    def roll_day(self, now):
         if day_key(now) != self.today['day']:
+            self.collect_mouse()
+            record_day(self.db, self.today)
             self.today = self._fresh_today(now)
+            self.last_snapshot = 0.0
+
+    def roll(self, now):
+        self.roll_day(now)
         if now - self.minute['start'] >= 60:
             counts = dict(self.minute['counts'], peak=self.minute['peak'])
-            if counts['frames'] or counts['distance'] > 0 or counts['touches']:
-                record(self.db, self.minute['start'], counts, self.minute['hist'], self.access, self.minute['pads'])
+            if counts['frames'] or counts['distance'] > 0 or counts['touches'] or counts['clicks'] or counts['rightClicks']:
+                record(self.db, self.minute['start'], counts, self.minute['hist'], 'evdev', self.minute['pads'])
             self.minute = {'counts': zero_counters(), 'hist': [0.0] * (BINS + 1), 'peak': 0.0, 'start': now, 'pads': {}}
-            taken = self.mouse.take()
-            self.today['mouse']['active'] += taken['active']
-            self.today['mouse']['distance'] += taken['distance']
+            self.collect_mouse()
             record_day(self.db, self.today)
             devices = {pad.info.get('device') for _, pad in self.pads.values()} - {None, ''}
             self.week_by_device = {d: [round(v, 2) for v in load_hist(self.db, now - RETENTION, d)] for d in sorted(devices)}
@@ -1356,9 +1405,10 @@ class Recorder:
             if c0 and self.cursor.x is not None:
                 rec['cursor'] = round(math.hypot(self.cursor.x - c0[0], self.cursor.y - c0[1]), 1)
             if is_regret(rec, self.last_revert):
+                delay = rec['start'] - self.last_revert['at']
                 self.bump('strayRegrets')
                 self.last_revert = None
-                print('Trackpad Pulse: put-back regretted: a %.0f mm move followed within %.1f s' % (rec['dist'], rec['start'] - (self.last_revert or {}).get('at', rec['start'])), flush=True)
+                print('Trackpad Pulse: put-back regretted: a %.0f mm move followed within %.1f s' % (rec['dist'], delay), flush=True)
             rec['stray'] = stray_kind(rec)
             if not rec['stray']:
                 continue
@@ -1415,10 +1465,17 @@ class Recorder:
 
     def set_pad(self, enabled):
         try:
-            current = current_settings()
+            current = current_settings(self.off_device if enabled else None)
+            if not enabled and (not current['enabled'] or not current['connected']
+                                or not any(p.info.get('device') == current['device'] for _, p in self.pads.values())):
+                return False
             result = subprocess.run([sys.executable, str(PLUGIN_ROOT / 'trackpads.py'), 'set', str(current['device']), 'enabled', json.dumps(bool(enabled))],
                                     capture_output=True, text=True, timeout=15, check=False)
-            return result.returncode == 0
+            if result.returncode != 0:
+                return False
+            self.off_device = None if enabled else current['device']
+            self.wake_requested = False
+            return True
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
             print('Trackpad Pulse: set_pad: ' + str(e), flush=True)
             return False
@@ -1434,27 +1491,32 @@ class Recorder:
             self.auto_off_checked = now
             self.auto_off_wanted = (STATE / AUTO_OFF_MARKER).exists()
         if not self.auto_off_wanted:
-            if self.pad_off_by_us:
+            if self.pad_off_by_us and now >= self.wake_retry_at:
+                self.wake_retry_at = now + 2.0
                 self.pad_off_by_us = not self.set_pad(True)
             return
         if not self.pad_off_by_us:
-            if self.mouse.streak >= AUTO_OFF_AFTER and not self.touching() and self.set_pad(False):
-                self.pad_off_by_us = True
+            if (self.mouse.streak >= AUTO_OFF_AFTER and now - self.mouse.last_motion <= MOUSE_GAP
+                    and self.pads and not self.touching() and now - self.pad_off_at >= AUTO_OFF_MIN):
                 self.pad_off_at = now
+                if not self.set_pad(False):
+                    return
+                self.pad_off_by_us = True
                 self.today['autoOff'] = self.today.get('autoOff', 0) + 1
                 print('Trackpad Pulse: pad off after %.0f s of mouse use' % self.mouse.streak, flush=True)
             return
         if now - self.pad_off_at < AUTO_OFF_MIN:
             return
-        for _, pad in self.pads.values():
-            asked = any(r['kind'] == 'tap' or (r['kind'] == 'move' and r['dist'] >= DELIBERATE_MM) for r in pad.sessions if r['wall'] >= self.pad_off_at)
-            asked = asked or (pad.session is not None and pad.session.get('dist', 0.0) >= DELIBERATE_MM)
-            if asked:
-                if self.set_pad(True):
-                    self.pad_off_by_us = False
-                    self.mouse.streak_start = None
-                    print('Trackpad Pulse: pad back on, deliberate touch', flush=True)
+        moving = any(pad.info.get('device') == self.off_device and pad.session is not None
+                     and not pad.session.get('palm') and pad.session.get('max') == 1
+                     and pad.session.get('dist', 0.0) >= DELIBERATE_MM for _, pad in self.pads.values())
+        if (self.wake_requested or moving) and now >= self.wake_retry_at:
+            self.wake_retry_at = now + 2.0
+            if not self.set_pad(True):
                 return
+            self.pad_off_by_us = False
+            self.mouse.streak_start = None
+            print('Trackpad Pulse: pad back on, deliberate touch', flush=True)
 
     def write_live(self, now):
         pads = []
@@ -1476,12 +1538,12 @@ class Recorder:
         pads.sort(key=lambda p: p['node'])
         week = week_summary(self.db, now)
         try:
-            spans = windows(self.db, self.today, now, self.recent)
+            spans = windows(self.db, self.today, now, self.recent, self.minute['counts'])
         except sqlite3.Error:
             spans = {}
         mouse_live = {'active': self.today['mouse']['active'] + self.mouse.active, 'distance': self.today['mouse']['distance'] + self.mouse.distance,
                       'streak': round(self.mouse.streak, 1)}
-        return {'ts': now, 'warm': True, 'access': self.access, 'inputGroup': in_input_group(), 'udevRule': udev_rule_present(), 'windows': spans,
+        return {'ts': now, 'version': self.version, 'warm': True, 'access': self.access, 'inputGroup': in_input_group(), 'udevRule': udev_rule_present(), 'windows': spans,
                 'heatW': HEAT_W, 'heatH': HEAT_H, 'mouse': mouse_live,
                 'autoOff': {'enabled': self.auto_off_wanted, 'offNow': self.pad_off_by_us, 'today': self.today.get('autoOff', 0)},
                 'strayGuard': dict(stray_summary(self.db, self.today, now), enabled=self.stray_wanted),
@@ -1521,6 +1583,7 @@ class Recorder:
                     self.cursor.poll(now)
                     time.sleep(0.05 if moving else 0.2)
                 now = time.time()
+                self.roll_day(now)
                 self.name_sessions()
                 self.watch_mouse(now)
                 self.gather(now)
@@ -1597,13 +1660,21 @@ def watch_for(key, direction):
     return {'target': None, 'guard': ['correctionRate', 'restrokeRate'], 'opposite': None}
 
 
-def fmt_value(v):
-    """A setting for a sentence: 0.7641474222 → 0.7641, None → an em dash."""
+def fmt_value(v, key=None):
+    """Use the editor's percentages for position, raw gain for multipliers."""
     if v is None:
         return '—'
+    if key in ('start', 'end') and isinstance(v, (int, float)):
+        return f'{v / 4:.2%}'
     if isinstance(v, float):
         return ('%.4f' % v).rstrip('0').rstrip('.') or '0'
     return str(v)
+
+
+def describe_change(change):
+    key = change['key']
+    label = change.get('label', key)
+    return f"{label} {fmt_value(change.get('from'), key)} → {fmt_value(change.get('to'), key)}"
 
 
 def watch_of(entry):
@@ -1702,7 +1773,7 @@ def propose(current, sessions, hist, log=None, now=None):
         previous = {'ts': last['ts'], 'changes': head, 'before': last.get('evidence') or {}, 'after': last.get('after') or after,
                     'practiceBefore': last.get('practiceMedianMs'), 'practiceAfter': current.get('practiceMedianMs'),
                     'judgement': j['judgement'], 'reason': j['reason'], 'undo': bool(last.get('undo')),
-                    'summary': ', '.join('%s %s → %s' % (c.get('label', c['key']), fmt_value(c.get('from')), fmt_value(c.get('to'))) for c in head)}
+                    'summary': ', '.join(describe_change(c) for c in head)}
         if last.get('undo') and last.get('hold'):
             hold = last['hold']
 
@@ -1830,7 +1901,7 @@ def revert_changes(head, reason, ts, proposal):
         else:
             proposal.setdefault('curve', {})[c['key']] = c['from']
         out.append({'key': c['key'], 'label': c.get('label', c['key']), 'from': c.get('to'), 'to': c.get('from'), 'direction': 'undo', 'undo': True, 'reverts': ts,
-                    'reason': reason + ' Undo puts %s back to %s.' % (c.get('label', c['key']), fmt_value(c.get('from')))})
+                    'reason': reason + ' Undo puts %s back to %s.' % (c.get('label', c['key']), fmt_value(c.get('from'), c['key']))})
     return out
 
 
@@ -1868,7 +1939,7 @@ def should_auto_apply(p, enabled):
 def auto_summary(row):
     """One line for the banner: what the last auto pass changed, and why."""
     changes = row.get('changes') or []
-    summary = ('Undid ' if row.get('undo') else '') + ' · '.join('%s %s → %s' % (c.get('label', c['key']), fmt_value(c.get('from')), fmt_value(c.get('to'))) for c in changes)
+    summary = ('Undid ' if row.get('undo') else '') + ' · '.join(describe_change(c) for c in changes)
     reason = ' '.join((changes[0].get('reason') or '').split()[:40]) if changes else ''
     return {'ts': row['ts'], 'summary': summary, 'reason': reason, 'device': row.get('device', ''),
             'signature': hint_signature(changes) + '-' + str(int(row['ts']))}
@@ -1905,7 +1976,6 @@ def settle(log, p):
 
 
 def optimize(current):
-    db = db_open()
     now = time.time()
     log = load_log()
     since = now - RETENTION
@@ -1916,7 +1986,8 @@ def optimize(current):
     # not outvote a week of the new curve; the first pass sees the whole week.
     if applied:
         since = max(since, applied[-1]['ts'])
-    p = propose(current, load_sessions(db, since, device), load_hist(db, since, device), mine, now)
+    with closing(db_open()) as db:
+        p = propose(current, load_sessions(db, since, device), load_hist(db, since, device), mine, now)
     settle(log, p)
     return p
 
@@ -1964,7 +2035,21 @@ def optimize_undo_last(payload):
     last = rows[-1] if rows else None
     if not last or last.get('undo') or last.get('judgement') == 'undone':
         return {'message': 'Nothing to undo: the last pass is already an undo.'}
+    if payload.get('signature') and (not last.get('auto') or auto_summary(last)['signature'] != payload['signature']):
+        raise RuntimeError('A newer change replaced this automatic adjustment. Review Pointer feel.')
     current = current_settings(last.get('device') or device or None)
+    for change in last.get('changes') or []:
+        key = change['key']
+        actual = (current.get('scrollFactor') if key == 'scroll' else current.get('profile') if key == 'profile'
+                  else (current.get('curve') or {}).get(key))
+        if key == 'profile':
+            matches = actual == change.get('to')
+        else:
+            matches = actual is not None and math.isclose(actual, change['to'], abs_tol=1e-5)
+            if key != 'scroll' and current.get('profile') not in ('custom', 'mac'):
+                matches = False
+        if not matches:
+            raise RuntimeError('This setting changed since the last adjustment. Review Pointer feel.')
     proposal = {'curve': dict(current.get('curve') or {}), 'scrollFactor': current.get('scrollFactor', 0.4), 'profile': current.get('profile', 'custom')}
     changes = revert_changes(last.get('changes') or [], 'Undone by you.', last['ts'], proposal)
     if not changes:
@@ -1996,12 +2081,17 @@ def current_settings(device=None):
     ids = [d.get('id') for d in connected]
     touched = sorted((p for p in pads if p.get('device') in ids and p.get('lastTouch')), key=lambda p: -p['lastTouch'])
     wanted = device or (touched[0]['device'] if touched else None)
-    dev = next((d for d in devices if d.get('id') == wanted), None) or (connected or devices)[0]
+    dev = next((d for d in devices if d.get('id') == wanted), None)
+    if device and not dev:
+        raise RuntimeError('The requested trackpad is no longer in settings.')
+    if not dev and not connected:
+        raise RuntimeError('No trackpad connected.')
+    dev = dev or connected[0]
     s = dev['settings']
     profile = (s.get('curve_preset') or 'custom') if s.get('accel_profile') == 'custom' else s.get('accel_profile', 'adaptive')
     scale = s.get('scroll_scale') or max(1, s.get('scroll_factor', 0.4))
     preset = next((p['presetScale'] for p in pads if p.get('device') == dev.get('id') and p.get('presetScale')), 1.0)
-    return {'device': dev.get('id'), 'profile': profile, 'curve': s.get('curve'), 'scrollFactor': s.get('scroll_factor', 0.4) / scale,
+    return {'device': dev.get('id'), 'connected': bool(dev.get('connected')), 'enabled': s.get('enabled', True), 'profile': profile, 'curve': s.get('curve'), 'scrollFactor': s.get('scroll_factor', 0.4) / scale,
             'scrollScale': scale, 'gainMaximum': scale, 'presetScale': preset}
 
 
@@ -2032,7 +2122,7 @@ def write_hint(db, now):
             notify('Trackpad Pulse tuned itself', note['summary'] + '. ' + note['reason'] + ' Undo is on the Overview.')
             p = dict(p, changes=[], verdict='applied')
     auto_rows = [e for e in device_log(log, device) if e.get('applied') and e.get('auto')]
-    summary = ('Undo ' if p['verdict'] == 'undo' else '') + ' · '.join('%s %s → %s' % (c['label'], fmt_value(c['from']), fmt_value(c['to'])) for c in p['changes'])
+    summary = ('Undo ' if p['verdict'] == 'undo' else '') + ' · '.join(describe_change(c) for c in p['changes'])
     atomic(STATE, 'hint.json', {'ts': now, 'device': current.get('device'), 'verdict': p['verdict'], 'confidence': p['confidence'],
                                 'changes': p['changes'], 'signature': hint_signature(p['changes']), 'summary': summary,
                                 'movingSeconds': p['evidence'].get('movingSeconds', 0),
@@ -2348,24 +2438,44 @@ def _reload_hyprland():
     trackpads.hypr('reload', 'config-only')
 
 
-def gestures_apply(assignments):
-    clean = normalize_gestures(assignments)
+def _publish_gestures(clean):
+    """Only commit the gesture map after the compositor accepts the config."""
     sys.path.insert(0, str(PLUGIN_ROOT))
     import trackpads  # noqa: E402
-    trackpads.atomic_write(GESTURES_LUA, gestures_lua(clean))
-    _reload_hyprland()
-    atomic(STATE, 'gestures.json', clean)
+    previous = trackpads.read_state_file(GESTURES_LUA)
+    replacement = gestures_lua(clean) if clean is not None else None
+    if replacement is None:
+        GESTURES_LUA.unlink(missing_ok=True)
+    else:
+        trackpads.atomic_write(GESTURES_LUA, replacement)
+    try:
+        _reload_hyprland()
+        if clean is None:
+            (STATE / 'gestures.json').unlink(missing_ok=True)
+        else:
+            atomic(STATE, 'gestures.json', clean)
+    except Exception as error:
+        if trackpads.read_state_file(GESTURES_LUA) == replacement:
+            if previous is None:
+                GESTURES_LUA.unlink(missing_ok=True)
+            else:
+                trackpads.atomic_write(GESTURES_LUA, previous)
+            try:
+                _reload_hyprland()
+            except Exception as retry:
+                raise RuntimeError(f'{error}. Restored the gesture file but reload failed: {retry}') from error
+        raise
+
+
+def gestures_apply(assignments):
+    clean = normalize_gestures(assignments)
+    _publish_gestures(clean)
     live = sum(1 for a in clean.values() if a != 'none')
     return {'message': '%d gesture%s live in Hyprland.' % (live, '' if live == 1 else 's'), 'gestures': clean}
 
 
 def gestures_remove():
-    for path in (GESTURES_LUA, STATE / 'gestures.json'):
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-    _reload_hyprland()
+    _publish_gestures(None)
     return {'message': 'Gesture file removed; Hyprland reloaded. Your own input.lua gestures, if any, are all that is left.'}
 
 
@@ -2378,25 +2488,30 @@ def unit_text(script):
             '[Install]\nWantedBy=graphical-session.target\n')
 
 
+def _recorder_command(*args):
+    result = subprocess.run(['systemctl', '--user', *args], capture_output=True, text=True, timeout=30, check=False)
+    if result.returncode:
+        raise RuntimeError('systemctl --user ' + ' '.join(args) + ': ' + (result.stderr.strip() or 'failed'))
+
+
 def install_service():
-    (STATE / RECORDER_STOPPED_MARKER).unlink(missing_ok=True)
     units = Path.home() / '.config/systemd/user'
     units.mkdir(parents=True, exist_ok=True)
     script = Path(__file__).resolve()
     (units / UNIT_NAME).write_text(unit_text(script))
-    for args in (['daemon-reload'], ['enable', '--now', UNIT_NAME], ['restart', UNIT_NAME]):
-        result = subprocess.run(['systemctl', '--user'] + args, capture_output=True, text=True, timeout=30, check=False)
-        if result.returncode:
-            raise RuntimeError('systemctl --user ' + ' '.join(args) + ': ' + (result.stderr.strip() or 'failed'))
+    _recorder_command('daemon-reload')
+    _recorder_command('enable', UNIT_NAME)
+    _recorder_command('restart', UNIT_NAME)
+    (STATE / RECORDER_STOPPED_MARKER).unlink(missing_ok=True)
     return {'message': 'Recorder started as ' + UNIT_NAME + '. History begins now.'}
 
 
 def uninstall_service():
+    _recorder_command('disable', '--now', UNIT_NAME)
     (STATE / RECORDER_STOPPED_MARKER).touch()
-    units = Path.home() / '.config/systemd/user'
-    subprocess.run(['systemctl', '--user', 'disable', '--now', UNIT_NAME], capture_output=True, timeout=30, check=False)
-    (units / UNIT_NAME).unlink(missing_ok=True)
-    subprocess.run(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=30, check=False)
+    unit = Path.home() / '.config/systemd/user' / UNIT_NAME
+    unit.unlink(missing_ok=True)
+    _recorder_command('daemon-reload')
     return {'message': 'Recorder stopped and its unit removed. History files were kept.'}
 
 
@@ -2467,12 +2582,15 @@ def visit(link):
 
 def one_shot():
     rec = Recorder()
-    rec.scan(time.time())
-    value = rec.snapshot(time.time())
-    value['service'] = service_status()
-    for fd, _ in rec.pads.values():
-        os.close(fd)
-    return value
+    try:
+        rec.scan(time.time())
+        value = rec.snapshot(time.time())
+        value['service'] = service_status()
+        return value
+    finally:
+        rec.db.close()
+        for fd, _ in rec.pads.values():
+            os.close(fd)
 
 
 def main():
@@ -2503,21 +2621,16 @@ def main():
             value = {'optimize': optimize, 'optimize-applied': optimize_applied, 'optimize-keep': optimize_keep, 'optimize-undo-last': optimize_undo_last,
                      'gestures-apply': gestures_apply}[args.action](payload)
         elif args.action == 'hint':
-            write_hint(db_open(), time.time())
+            with closing(db_open()) as db:
+                write_hint(db, time.time())
             value = json.loads((STATE / 'hint.json').read_text())
         elif args.action == 'gestures-catalogue':
             value = gesture_catalogue()
         elif args.action == 'open-fullscreen':
             value = open_fullscreen(str(args.payload or ''))
         elif args.action == 'report':
-            today = Recorder._fresh_today(None, time.time())
-            try:
-                saved = json.loads((STATE / 'today.json').read_text())
-                if saved.get('day') == today['day']:
-                    today.update(saved)
-            except (OSError, ValueError):
-                pass
-            value = report(db_open(), today, load_log(), time.time())
+            with closing(db_open()) as db:
+                value = report(db, Recorder._load_today(), load_log(), time.time())
         elif args.action in ('auto-optimize-on', 'auto-optimize-off'):
             marker = STATE / AUTO_OPTIMIZE_MARKER
             if args.action == 'auto-optimize-on':
